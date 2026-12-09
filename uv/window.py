@@ -17,10 +17,12 @@ from uv.mixins.navigation import NavigationMixin
 from uv.mixins.strip import StripMixin
 from uv.mixins.updates import UpdatesMixin
 from uv.mixins.enhance import EnhanceMixin
+from uv.mixins.inspect import InspectMixin
+from uv.mixins.organize import OrganizeMixin
 
 
-class UniversalViewer(QMainWindow, EnhanceMixin, LibraryMixin, ViewMixin,
-                      NavigationMixin, StripMixin, UpdatesMixin):
+class UniversalViewer(QMainWindow, EnhanceMixin, InspectMixin, OrganizeMixin,
+                      LibraryMixin, ViewMixin, NavigationMixin, StripMixin, UpdatesMixin):
     def __init__(self, start_path=None):
         super().__init__()
         self.setWindowTitle("Universal Viewer")
@@ -317,6 +319,29 @@ class UniversalViewer(QMainWindow, EnhanceMixin, LibraryMixin, ViewMixin,
         act("📑 Оглавление", self.toc_dialog)
         act("⇇ Манга RTL", self.toggle_rtl, "M", True)
         act("📦 Экспорт страниц", self.batch_export)
+        self.tools_action = QAction("🧰 Инструменты", self)
+        tm = QMenu(self)
+        tm.addAction("ℹ EXIF / метаданные", self.exif_dialog, QKeySequence("E"))
+        tm.addAction("📊 Гистограмма", self.histogram_dialog)
+        tm.addAction("▦ Сетка третей", self.toggle_grid)
+        tm.addSeparator()
+        tm.addAction("★ Фильтр по рейтингу", self.rating_filter_dialog)
+        tm.addAction("📥 Выбрать папку-приёмник", self.choose_target)
+        tm.addAction("⧉ Копировать в приёмник", self.quick_copy, QKeySequence("Ctrl+K"))
+        tm.addAction("➡ Переместить в приёмник", self.quick_move, QKeySequence("Ctrl+M"))
+        tm.addSeparator()
+        tm.addAction("✏ Переименовать", self.rename_current, QKeySequence("F2"))
+        tm.addAction("✏✏ Пакетное переименование", self.batch_rename)
+        tm.addAction("🖨 Печать", self.print_current, QKeySequence("Ctrl+P"))
+        tm.addAction("🗂 Контактный лист", self.contact_sheet)
+        tm.addAction("👯 Поиск дубликатов", self.duplicates_dialog)
+        tm.addSeparator()
+        tm.addAction("📄 Копировать текст PDF", self.copy_page_text)
+        tm.addAction("🔎 Поиск по всем PDF", self.search_all_pdfs)
+        tm.addAction("🔀 Случайный порядок", self.toggle_shuffle)
+        self.tools_action.setMenu(tm)
+        tb.addAction(self.tools_action)
+        self.addActions(tm.actions())
 
     def _restore_panel(self):
         self.interval.setValue(int(self.settings.value("interval", 3)))
@@ -357,6 +382,7 @@ class UniversalViewer(QMainWindow, EnhanceMixin, LibraryMixin, ViewMixin,
                         self.scroll.verticalScrollBar().value() - d.y())
                     return True
                 self._arrows_wake()
+                self._probe(event.position().toPoint(), event.modifiers())
             elif t == QEvent.Type.MouseButtonRelease and self._drag:
                 self._drag = False
                 self.scroll.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
@@ -399,6 +425,9 @@ class UniversalViewer(QMainWindow, EnhanceMixin, LibraryMixin, ViewMixin,
         elif k == Qt.Key.Key_R:
             self.rotation = (self.rotation - 90) % 360 if shift else (self.rotation + 90) % 360
             self.apply_view()
+        elif ctrl and k in (Qt.Key.Key_0, Qt.Key.Key_1, Qt.Key.Key_2,
+                            Qt.Key.Key_3, Qt.Key.Key_4, Qt.Key.Key_5):
+            self.set_rating(k - Qt.Key.Key_0)
         elif k == Qt.Key.Key_Delete:
             self.trash_current()
         elif k == Qt.Key.Key_V and ctrl:

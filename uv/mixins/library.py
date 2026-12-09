@@ -59,6 +59,8 @@ class LibraryMixin:
             full = os.path.join(folder, f)
             is_img, is_pdf = ext in IMG_EXTS, ext == ".pdf"
             is_cbz = is_archive(full)
+            if getattr(self, "rating_min", 0) and self.ratings.get(full) < self.rating_min:
+                continue
             if self.filter_mode == "img" and not (is_img or is_cbz):
                 continue
             if self.filter_mode == "pdf" and not is_pdf:

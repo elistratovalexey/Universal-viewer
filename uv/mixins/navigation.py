@@ -26,9 +26,21 @@ class NavigationMixin:
             self.idx -= 1
             self.show_current()
 
+    def toggle_shuffle(self, checked=None):
+        self.shuffle_on = not getattr(self, 'shuffle_on', False) if checked is None else bool(checked)
+        self.statusBar().showMessage(
+            'Слайдшоу: случайно' if self.shuffle_on else 'Слайдшоу: по порядку', 3000)
+
     def _slide_next(self):
         if self.items:
-            self.idx = (self.idx + 1) % len(self.items)
+            if getattr(self, 'shuffle_on', False) and len(self.items) > 1:
+                import random
+                n = self.idx
+                while n == self.idx:
+                    n = random.randrange(len(self.items))
+                self.idx = n
+            else:
+                self.idx = (self.idx + 1) % len(self.items)
             self.show_current()
 
     def _interval_changed(self, v):

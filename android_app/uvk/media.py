@@ -101,3 +101,21 @@ def cbz_bytes(path, index, max_w, rotate=0):
     if rotate:
         im = im.rotate(-rotate, expand=True)
     return _encode(im)
+
+
+def exif_summary(path):
+    try:
+        from PIL import Image, ExifTags
+        with Image.open(path) as im:
+            ex = im.getexif()
+            want = {"Make", "Model", "DateTimeOriginal", "ExposureTime",
+                    "FNumber", "ISOSpeedRatings", "FocalLength", "LensModel"}
+            out = []
+            for src in (ex, ex.get_ifd(0x8769)):
+                for k, v in src.items():
+                    name = ExifTags.TAGS.get(k, str(k))
+                    if name in want:
+                        out.append("{}: {}".format(name, str(v)[:40]))
+            return "\n".join(out[:6])
+    except Exception:
+        return ""
