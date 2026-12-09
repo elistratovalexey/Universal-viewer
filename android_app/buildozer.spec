@@ -11,16 +11,21 @@ orientation = portrait
 fullscreen = 0
 android.permissions = INTERNET,READ_EXTERNAL_STORAGE,MANAGE_EXTERNAL_STORAGE
 android.api = 34
-android.build_tools_version = 33.0.2
 android.minapi = 24
 android.ndk = 25b
 android.ndk_api = 24
-android.archs = arm64-v8a, armeabi-v7a
+android.archs = arm64-v8a
 android.release_artifact = apk
 android.numeric_version = 1
 android.allow_backup = True
 android.accept_sdk_license = True
 p4a.branch = v2024.01.21
+
+android.sdk_path = ~/android-sdk
+
+android.ndk_path = ~/android-sdk/ndk/25.2.9519653
+
+android.skip_update = True
 
 [buildozer]
 log_level = 2

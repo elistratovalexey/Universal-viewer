@@ -23,10 +23,7 @@ jobs:
         shell: bash
         run: |
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.${GITHUB_RUN_NUMBER}"; fi
-          IFS='.' read -r MA MI PA <<< "$V"
-          NUM=$(( ${MA:-0}*1000000 + ${MI:-0}*1000 + ${PA:-0} ))
           echo "VERSION=$V" >> "$GITHUB_ENV"
-          echo "NUMVER=$NUM" >> "$GITHUB_ENV"
 
       - name: Set app version
         shell: bash
@@ -91,12 +88,19 @@ jobs:
       KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      SDK: /home/runner/android-sdk
+      NDK_VER: 25.2.9519653
+      BT_VER: 33.0.2
+      API: 34
     steps:
       - uses: actions/checkout@v4
+
+      # buildozer 1.5.0 импортирует distutils -> только Python 3.11
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - uses: actions/setup-java@v4
+
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -113,7 +117,7 @@ jobs:
       - name: Check signing secrets
         run: |
           if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_PASS" ]; then
-            echo "::error::Нет секретов ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_PASSWORD. См. README."
+            echo "::error::Нет секретов ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_PASSWORD"
             exit 1
           fi
 
@@ -125,36 +129,102 @@ jobs:
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
-          df -h
+          df -h /
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y zip unzip autoconf automake libtool libtool-bin \
-            pkg-config aidl zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 \
+            pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 \
             cmake libffi-dev libssl-dev libltdl-dev
           python -m pip install --upgrade pip
           pip install buildozer==1.5.0 cython==0.29.36
 
-      - uses: actions/cache@v4
+      - name: Cache SDK / NDK / p4a builds
+        uses: actions/cache@v4
         with:
           path: |
+            ~/android-sdk
             ~/.buildozer
             android_app/.buildozer
-          key: buildozer-${{ hashFiles('android_app/buildozer.spec') }}
-          restore-keys: buildozer-
+          key: android-${{ hashFiles('android_app/buildozer.spec', '.github/workflows/build-release.yml') }}
+
+      - name: Install pinned Android SDK + NDK
+        run: |
+          set -e
+          if [ -x "$SDK/build-tools/$BT_VER/aidl" ] && [ -d "$SDK/ndk/$NDK_VER" ] && [ -d "$SDK/platforms/android-$API" ]; then
+            echo "Pinned SDK already present (cache hit)"
+          else
+            mkdir -p "$SDK"
+            cd "$SDK"
+            OK=0
+            for TAG in 11076708 6514223; do
+              if curl -fsSL --retry 3 -o clt.zip \
+                "https://dl.google.com/android/repository/commandlinetools-linux-${TAG}_latest.zip"; then OK=1; break; fi
+            done
+            [ "$OK" = 1 ] || { echo "::error::Не удалось скачать commandline-tools"; exit 1; }
+            unzip -q clt.zip && rm clt.zip
+            if [ -d cmdline-tools ]; then
+              mkdir -p cmdline-tools/latest
+              find cmdline-tools -maxdepth 1 -mindepth 1 ! -name latest -exec mv {} cmdline-tools/latest/ \;
+            else
+              mkdir -p cmdline-tools/latest
+              cp -a tools/. cmdline-tools/latest/
+            fi
+            SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+            yes | "$SM" --sdk_root="$SDK" --licenses > /dev/null
+            "$SM" --sdk_root="$SDK" "platform-tools" "platforms;android-$API" "build-tools;$BT_VER" "ndk;$NDK_VER"
+          fi
+          # buildozer 1.5.0 ищет sdkmanager строго здесь
+          mkdir -p "$SDK/tools/bin"
+          ln -sf "$SDK/cmdline-tools/latest/bin/sdkmanager" "$SDK/tools/bin/sdkmanager"
+
+      - name: Preflight (fail fast, not after 16 minutes)
+        run: |
+          set -e
+          test -x "$SDK/tools/bin/sdkmanager"           || { echo "::error::нет sdkmanager shim"; exit 1; }
+          test -x "$SDK/build-tools/$BT_VER/aidl"       || { echo "::error::нет aidl в build-tools/$BT_VER"; exit 1; }
+          test -d "$SDK/platforms/android-$API"         || { echo "::error::нет platforms/android-$API"; exit 1; }
+          test -d "$SDK/ndk/$NDK_VER/toolchains"        || { echo "::error::нет NDK $NDK_VER"; exit 1; }
+          "$SDK/build-tools/$BT_VER/aidl" > /dev/null 2>&1; rc=$?
+          echo "aidl exit code = $rc (buildozer ожидает 1)"
+          grep -E "^(android\.(sdk_path|ndk_path|skip_update|api|minapi|ndk|ndk_api|archs)|requirements|p4a\.branch)" android_app/buildozer.spec
+          java -version 2>&1 | head -n 1
+          cython --version
 
       - name: Build signed release APK
         run: |
+          set -o pipefail
           echo "$KS_B64" | base64 -d > "$PWD/universal-viewer.keystore"
           export P4A_RELEASE_KEYSTORE="$PWD/universal-viewer.keystore"
           export P4A_RELEASE_KEYALIAS="universal-viewer"
           export P4A_RELEASE_KEYSTORE_PASSWD="$KS_PASS"
           export P4A_RELEASE_KEYALIAS_PASSWD="$KEY_PASS"
+          export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
           cd android_app
-          yes | buildozer -v android release
+          rm -f .buildozer/state.db
+          buildozer -v android release 2>&1 | tee ../buildozer.log
           mkdir -p ../dist
-          cp "$(ls bin/*.apk | head -n1)" "../dist/UniversalViewer-${VERSION}.apk"
+          cp "$(ls -t bin/*.apk | head -n1)" "../dist/UniversalViewer-${VERSION}.apk"
+          ls -lh ../dist/
+
+      - name: Put error tail into run Summary (readable without downloading logs)
+        if: failure()
+        run: |
+          {
+            echo "## ❌ Android build failed — последние 250 строк"
+            echo '```'
+            tail -n 250 buildozer.log 2>/dev/null || echo "buildozer.log не создан"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-log
+          path: buildozer.log
+          if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4
         with:
@@ -175,7 +245,9 @@ jobs:
       - name: Prepare release files
         run: |
           mkdir -p release
-          find release-assets -type f -exec cp {} release/ \;
+          find release-assets -type f -name '*.apk' -exec cp {} release/ \;
+          find release-assets -type f -name '*.deb' -exec cp {} release/ \;
+          find release-assets -type f -name '*.exe' -exec cp {} release/ \;
           ls -lh release
       - uses: softprops/action-gh-release@v2
         with:
