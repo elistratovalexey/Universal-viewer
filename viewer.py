@@ -1,21 +1,91 @@
-__version__ = "1.1.0"
+__version__ = "1.3.0"
 
+import ctypes
+import datetime
 import json
 import os
+import queue
 import re
+import subprocess
 import sys
+import urllib.parse
 import urllib.request
+from collections import OrderedDict
 
 import fitz  # PyMuPDF
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QSettings, QUrl, QEvent
-from PyQt6.QtGui import (QPixmap, QImageReader, QTransform, QDesktopServices,
-                         QAction, QKeySequence)
-from PyQt6.QtWidgets import (QApplication, QMainWindow, QLabel, QScrollArea,
-                             QStatusBar, QFileDialog, QMessageBox, QToolBar)
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QTimer, QSettings, QUrl, QEvent, QSize
+from PyQt6.QtGui import (QPixmap, QImage, QImageReader, QTransform, QDesktopServices,
+                         QAction, QKeySequence, QIcon)
+from PyQt6.QtWidgets import (QApplication, QMainWindow, QLabel, QScrollArea, QFileDialog,
+                             QMessageBox, QToolBar, QStackedWidget, QWidget, QVBoxLayout,
+                             QHBoxLayout, QFormLayout, QPushButton, QComboBox, QMenu,
+                             QStatusBar, QSplitter, QSlider, QSpinBox, QCheckBox,
+                             QLineEdit, QGroupBox, QSizePolicy)
 
 GITHUB_REPO = "elistratovalexey/Universal-viewer"
 API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
-IMG_EXTS = {'.jpg', '.jpeg', '.png', '.bmp', '.gif', '.webp'}
+IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp"}
+BACKGROUNDS = {"Тёмный": "#121319", "Графит": "#22252c", "Сепия": "#2b2519", "Светлый": "#e8e4dc"}
+
+STYLE = """
+QMainWindow, QWidget { background: #121319; color: #e9e7e2; font-size: 13px; }
+QWidget#start { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+    stop:0 #171a2b, stop:0.42 #1d2340, stop:0.72 #3a1f45, stop:1 #4a2a1c); }
+QLabel#brand { font-size: 30px; font-weight: 700; color: #f2f0ec; }
+QLabel#hint { color: #a7adc4; font-size: 13px; }
+QLabel#sect { color: #22d3ee; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
+QToolBar { background: #1b1e28; border: 0; spacing: 3px; padding: 6px; }
+QToolBar QToolButton { padding: 6px 10px; border-radius: 7px; color: #e9e7e2; }
+QToolBar QToolButton:hover { background: #2c3244; }
+QToolBar QToolButton:checked { background: #2f6fdd; color: #fff; }
+QStatusBar { background: #1b1e28; color: #cfd3e0; }
+QGroupBox { border: 1px solid #2a2f3d; border-radius: 10px; margin-top: 12px; padding: 10px 8px 8px; }
+QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; color: #f5a524; font-weight: 600; }
+QPushButton { background: #2f6fdd; color: #fff; border: 0; border-radius: 9px; padding: 10px 16px; font-size: 14px; }
+QPushButton:hover { background: #3f80f2; }
+QPushButton:disabled { background: #262a35; color: #6b7186; }
+QPushButton#ghost { background: #262b38; }
+QPushButton#ghost:hover { background: #333a4c; }
+QPushButton#danger { background: #b3243f; }
+QPushButton#danger:hover { background: #d32f4d; }
+QComboBox, QSpinBox, QLineEdit { background: #1c2029; border: 1px solid #313747;
+    border-radius: 7px; padding: 5px 8px; color: #e9e7e2; selection-background-color: #2f6fdd; }
+QComboBox:hover, QSpinBox:hover, QLineEdit:hover { border-color: #22d3ee; }
+QComboBox QAbstractItemView { background: #1c2029; border: 1px solid #313747;
+    selection-background-color: #2f6fdd; color: #e9e7e2; }
+QCheckBox { spacing: 8px; }
+QCheckBox::indicator { width: 17px; height: 17px; border-radius: 5px; border: 1px solid #3a4152; background: #1c2029; }
+QCheckBox::indicator:checked { background: #34d399; border-color: #34d399; }
+QSlider::groove:horizontal { height: 6px; background: #262b38; border-radius: 3px; }
+QSlider::sub-page:horizontal { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+    stop:0 #2f6fdd, stop:0.6 #22d3ee, stop:1 #f0468c); border-radius: 3px; }
+QSlider::handle:horizontal { background: #f2f0ec; width: 15px; margin: -6px 0; border-radius: 8px; }
+QSlider::handle:horizontal:hover { background: #22d3ee; }
+QScrollBar:vertical { background: #171a22; width: 12px; margin: 2px; border-radius: 6px; }
+QScrollBar::handle:vertical { background: #38415a; min-height: 34px; border-radius: 6px; }
+QScrollBar::handle:vertical:hover { background: #22d3ee; }
+QScrollBar:horizontal { background: #171a22; height: 12px; margin: 2px; border-radius: 6px; }
+QScrollBar::handle:horizontal { background: #38415a; min-width: 34px; border-radius: 6px; }
+QScrollBar::handle:horizontal:hover { background: #f0468c; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+QSplitter::handle { background: #1b1e28; width: 3px; }
+QWidget#searchbar { background: #1b1e28; border-bottom: 1px solid #2a2f3d; }
+QWidget#panel { background: #171a22; }
+"""
+
+ARROW_CSS = """
+QPushButton { background: rgba(28,32,44,165); color: #f2f0ec; border: 1px solid rgba(34,211,238,70);
+    border-radius: 14px; font-size: 36px; padding: 0; }
+QPushButton:hover { background: rgba(47,111,221,215); border-color: #22d3ee; }
+QPushButton:disabled { background: rgba(24,27,36,90); color: #565c70; border-color: rgba(80,86,105,60); }
+"""
+
+THUMB_CSS = """
+QPushButton { background: #1c2029; border: 2px solid #2a2f3d; border-radius: 8px; color: #a7adc4; padding: 2px; }
+QPushButton:hover { border-color: #f5a524; }
+QPushButton:checked { border-color: #22d3ee; background: #23304a; color: #f2f0ec; }
+"""
 
 
 def natkey(s):
@@ -29,16 +99,56 @@ def vtuple(v):
 
 
 def pick_asset(assets):
-    if sys.platform.startswith("win"):
-        suf = ".exe"
-    elif sys.platform.startswith("linux"):
-        suf = ".deb"
-    else:
-        return None
+    suf = ".exe" if sys.platform.startswith("win") else ".deb" if sys.platform.startswith("linux") else None
     for a in assets:
-        if a.get("name", "").lower().endswith(suf):
+        if suf and a.get("name", "").lower().endswith(suf):
             return a.get("browser_download_url")
     return None
+
+
+def send_to_trash(path):
+    if sys.platform.startswith("win"):
+        from ctypes import wintypes
+
+        class SHFILEOPSTRUCTW(ctypes.Structure):
+            _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT),
+                        ("pFrom", wintypes.LPCWSTR), ("pTo", wintypes.LPCWSTR),
+                        ("fFlags", ctypes.c_uint16), ("fAnyOperationsAborted", wintypes.BOOL),
+                        ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+
+        op = SHFILEOPSTRUCTW()
+        op.wFunc = 3
+        op.pFrom = path + "\0\0"
+        op.fFlags = 0x0040 | 0x0010 | 0x0004
+        try:
+            return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0
+        except Exception:
+            return False
+    try:
+        if subprocess.run(["gio", "trash", path], capture_output=True, timeout=20).returncode == 0:
+            return True
+    except Exception:
+        pass
+    try:
+        root = os.path.join(os.path.expanduser("~"), ".local", "share", "Trash")
+        files, info = os.path.join(root, "files"), os.path.join(root, "info")
+        os.makedirs(files, exist_ok=True)
+        os.makedirs(info, exist_ok=True)
+        base = os.path.basename(path)
+        stem, ext = os.path.splitext(base)
+        dest = os.path.join(files, base)
+        n = 1
+        while os.path.exists(dest):
+            dest = os.path.join(files, f"{stem}.{n}{ext}")
+            n += 1
+        with open(os.path.join(info, os.path.basename(dest) + ".trashinfo"), "w", encoding="utf-8") as f:
+            f.write("[Trash Info]\nPath=%s\nDeletionDate=%s\n" % (
+                urllib.parse.quote(os.path.abspath(path)),
+                datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")))
+        os.rename(path, dest)
+        return True
+    except Exception:
+        return False
 
 
 class UpdateCheck(QThread):
@@ -52,140 +162,538 @@ class UpdateCheck(QThread):
             with urllib.request.urlopen(req, timeout=10) as r:
                 data = json.load(r)
             self.result.emit({"ok": True, "tag": data.get("tag_name", ""),
-                              "url": data.get("html_url", ""),
-                              "assets": data.get("assets", [])})
+                              "url": data.get("html_url", ""), "assets": data.get("assets", [])})
         except Exception as e:
             self.result.emit({"ok": False, "error": str(e)})
+
+
+class Loader(QThread):
+    loaded = pyqtSignal(str, int, object)
+    thumbed = pyqtSignal(str, int, object)
+
+    def __init__(self):
+        super().__init__()
+        self.q = queue.Queue()
+        self._stop = False
+
+    def submit(self, tasks):
+        for t in tasks:
+            self.q.put(t)
+
+    def clear(self):
+        try:
+            while True:
+                self.q.get_nowait()
+        except queue.Empty:
+            pass
+
+    def stop(self):
+        self._stop = True
+        self.q.put(None)
+
+    def run(self):
+        while not self._stop:
+            task = self.q.get()
+            if task is None:
+                break
+            kind, path, page = task
+            try:
+                if kind == "img":
+                    r = QImageReader(path)
+                    r.setAutoTransform(True)
+                    img = r.read()
+                    if not img.isNull():
+                        self.loaded.emit(path, page, img)
+                else:
+                    doc = fitz.open(path)
+                    pg = doc[page]
+                    if kind == "thumb":
+                        zoom = 170.0 / max(1.0, pg.rect.width)
+                        pix = pg.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
+                        img = QImage.fromData(pix.tobytes("png"))
+                        doc.close()
+                        if not img.isNull():
+                            self.thumbed.emit(path, page, img)
+                    else:
+                        pix = pg.get_pixmap(dpi=150)
+                        img = QImage.fromData(pix.tobytes("png"))
+                        doc.close()
+                        if not img.isNull():
+                            self.loaded.emit(path, page, img)
+            except Exception:
+                pass
+
+
+class ViewPage(QWidget):
+    def __init__(self, main):
+        super().__init__()
+        self.main = main
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        self.searchbar = QWidget()
+        self.searchbar.setObjectName("searchbar")
+        sb = QHBoxLayout(self.searchbar)
+        sb.setContentsMargins(10, 7, 10, 7)
+        sb.setSpacing(8)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Поиск по имени файла…  Enter — далее, Shift+Enter — назад, Esc — закрыть")
+        self.count = QLabel("0 / 0")
+        self.count.setStyleSheet("color:#22d3ee;")
+        b_prev = QPushButton("↑")
+        b_prev.setObjectName("ghost")
+        b_prev.setFixedWidth(40)
+        b_next = QPushButton("↓")
+        b_next.setObjectName("ghost")
+        b_next.setFixedWidth(40)
+        b_close = QPushButton("✕")
+        b_close.setObjectName("ghost")
+        b_close.setFixedWidth(40)
+        sb.addWidget(self.search)
+        sb.addWidget(self.count)
+        sb.addWidget(b_prev)
+        sb.addWidget(b_next)
+        sb.addWidget(b_close)
+        self.searchbar.hide()
+        lay.addWidget(self.searchbar)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.label = QLabel()
+        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.label.setStyleSheet("background:#121319;")
+        self.scroll.setWidget(self.label)
+        lay.addWidget(self.scroll, 1)
+
+        self.strip = QScrollArea()
+        self.strip.setWidgetResizable(True)
+        self.strip.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.strip.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.strip_host = QWidget()
+        self.strip_lay = QHBoxLayout(self.strip_host)
+        self.strip_lay.setContentsMargins(8, 6, 8, 6)
+        self.strip_lay.setSpacing(6)
+        self.strip_lay.addStretch(1)
+        self.strip.setWidget(self.strip_host)
+        self.strip.hide()
+        lay.addWidget(self.strip)
+
+        self.btn_prev = QPushButton("‹", self)
+        self.btn_next = QPushButton("›", self)
+        for b in (self.btn_prev, self.btn_next):
+            b.setStyleSheet(ARROW_CSS)
+            b.setFixedSize(48, 96)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.raise_()
+        self.btn_prev.clicked.connect(main.prev_item)
+        self.btn_next.clicked.connect(main.next_item)
+
+        b_prev.clicked.connect(lambda: main.search_step(-1))
+        b_next.clicked.connect(lambda: main.search_step(1))
+        b_close.clicked.connect(main.toggle_search)
+        self.search.returnPressed.connect(lambda: main.search_step(1))
+        self.search.textChanged.connect(main.search_changed)
+
+    def resizeEvent(self, e):
+        y = max(0, (self.height() - 96) // 2)
+        self.btn_prev.move(14, y)
+        self.btn_next.move(self.width() - 48 - 14, y)
+        self.btn_prev.raise_()
+        self.btn_next.raise_()
 
 
 class UniversalViewer(QMainWindow):
     def __init__(self, start_path=None):
         super().__init__()
-        self.setWindowTitle("Универсальный просмотрщик")
+        self.setWindowTitle("Universal Viewer")
+        self.setStyleSheet(STYLE)
+        self.setAcceptDrops(True)
         self.settings = QSettings("elistratovalexey", "UniversalViewer")
-        geo = self.settings.value("geometry")
-        if geo:
-            self.restoreGeometry(geo)
-        else:
-            self.resize(1000, 700)
 
-        self.label = QLabel()
-        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.scroll_area = QScrollArea()
-        self.scroll_area.setWidget(self.label)
-        self.scroll_area.setWidgetResizable(True)
-        self.scroll_area.viewport().installEventFilter(self)
-        self.setCentralWidget(self.scroll_area)
-        self.status_bar = QStatusBar()
-        self.setStatusBar(self.status_bar)
-
-        self.items = []
-        self.current_index = 0
+        self.items, self.idx, self.folder = [], 0, None
         self.current_doc = None
-        self._raw = None
-        self.zoom = None          # None = вписать в окно
+        self._raw = self._base = None
+        self.zoom = None
         self.rotation = 0
+        self._drag = False
         self._drag_pos = None
+        self._sync = False
         self._upd = None
-        self.folder = None
+        self.cache = OrderedDict()
+        self.thumbs = {}
+        self.thumb_buttons = []
+        self.thumb_pdf = None
+        self.matches = []
+        self.match_pos = -1
+        self.filter_mode = self.settings.value("filter", "all")
 
         self.slide_timer = QTimer(self)
-        self.slide_timer.setInterval(3000)
+        self.slide_timer.setInterval(int(self.settings.value("interval", 3)) * 1000)
         self.slide_timer.timeout.connect(self._slide_next)
+        self.hide_timer = QTimer(self)
+        self.hide_timer.setInterval(2500)
+        self.hide_timer.setSingleShot(True)
+        self.hide_timer.timeout.connect(self._arrows_idle)
 
+        self.loader = Loader()
+        self.loader.loaded.connect(self._on_loaded)
+        self.loader.thumbed.connect(self._on_thumb)
+        self.loader.start()
+
+        self._build_ui()
         self._make_toolbar()
+        self._restore_panel()
 
-        start = start_path or self.settings.value("last_folder", "")
-        if start and os.path.isdir(start):
-            self.load_folder(start)
-        elif start and os.path.isfile(start):
-            self.load_folder(os.path.dirname(start))
+        geo = self.settings.value("geometry")
+        self.restoreGeometry(geo) if geo else self.resize(1280, 820)
+
+        if start_path and os.path.isdir(start_path):
+            self.load_folder(start_path)
+        elif start_path and os.path.isfile(start_path):
+            self.load_folder(os.path.dirname(start_path), select=os.path.basename(start_path))
         else:
-            self.open_folder_dialog()
+            self.stack.setCurrentIndex(0)
 
         QTimer.singleShot(1200, lambda: self.check_updates(silent=True))
 
-    # ---------- интерфейс ----------
+    # ---------------- UI ----------------
+    def _build_ui(self):
+        self.stack = QStackedWidget()
+
+        start = QWidget()
+        start.setObjectName("start")
+        v = QVBoxLayout(start)
+        v.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.setSpacing(16)
+        brand = QLabel("Universal Viewer")
+        brand.setObjectName("brand")
+        brand.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sub = QLabel("Изображения и PDF · листание всей папки")
+        sub.setObjectName("hint")
+        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        b_open = QPushButton("📁  Открыть папку…")
+        b_open.setFixedWidth(300)
+        b_open.clicked.connect(self.open_folder_dialog)
+        v.addWidget(brand)
+        v.addWidget(sub)
+        v.addSpacing(10)
+        v.addWidget(b_open, alignment=Qt.AlignmentFlag.AlignCenter)
+        last = self.settings.value("last_folder", "")
+        if last and os.path.isdir(last):
+            b_last = QPushButton("↺  Последняя папка")
+            b_last.setObjectName("ghost")
+            b_last.setFixedWidth(300)
+            b_last.setToolTip(last)
+            b_last.clicked.connect(lambda: self.load_folder(last))
+            v.addWidget(b_last, alignment=Qt.AlignmentFlag.AlignCenter)
+        hint = QLabel("или перетащите папку / файл в окно\n\n"
+                      "‹ › и ← → — листание · колесо — зум к курсору · зажать ЛКМ — панорама\n"
+                      "F — вписать · 1 — 100% · R — поворот · S — слайдшоу · T — страницы PDF\n"
+                      "Ctrl+F — поиск · Del — в корзину · Ctrl+S — сохранить кадр · F11 — полный экран")
+        hint.setObjectName("hint")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v.addSpacing(8)
+        v.addWidget(hint)
+        self.stack.addWidget(start)
+
+        self.view = ViewPage(self)
+        self.scroll = self.view.scroll
+        self.label = self.view.label
+        self.scroll.viewport().installEventFilter(self)
+        self.stack.addWidget(self.view)
+
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.addWidget(self.stack)
+
+        self.panel = QScrollArea()
+        self.panel.setObjectName("panel")
+        self.panel.setWidgetResizable(True)
+        self.panel.setMinimumWidth(292)
+        self.panel.setMaximumWidth(340)
+        host = QWidget()
+        host.setObjectName("panel")
+        pv = QVBoxLayout(host)
+        pv.setContentsMargins(12, 12, 12, 12)
+        pv.setSpacing(10)
+
+        cap = QLabel("УПРАВЛЕНИЕ ВИДОМ")
+        cap.setObjectName("sect")
+        pv.addWidget(cap)
+
+        g_view = QGroupBox("Масштаб и поворот")
+        fv = QFormLayout(g_view)
+        self.z_slider = QSlider(Qt.Orientation.Horizontal)
+        self.z_slider.setRange(5, 1200)
+        self.z_slider.setValue(100)
+        self.z_slider.valueChanged.connect(self._zoom_slider)
+        self.z_value = QLabel("вписано")
+        row = QHBoxLayout()
+        row.addWidget(self.z_slider, 1)
+        row.addWidget(self.z_value)
+        fv.addRow(row)
+        self.rot_box = QComboBox()
+        self.rot_box.addItems(["0°", "90°", "180°", "270°"])
+        self.rot_box.currentIndexChanged.connect(self._rot_changed)
+        fv.addRow("Поворот", self.rot_box)
+        self.bg_box = QComboBox()
+        self.bg_box.addItems(list(BACKGROUNDS))
+        self.bg_box.currentTextChanged.connect(self._bg_changed)
+        fv.addRow("Фон", self.bg_box)
+        self.smooth = QCheckBox("Плавное масштабирование")
+        self.smooth.setChecked(True)
+        self.smooth.toggled.connect(lambda *_: self.apply_view())
+        fv.addRow(self.smooth)
+        pv.addWidget(g_view)
+
+        g_show = QGroupBox("Показ и листание")
+        fs = QFormLayout(g_show)
+        self.interval = QSpinBox()
+        self.interval.setRange(1, 60)
+        self.interval.setSuffix(" с")
+        self.interval.setValue(3)
+        self.interval.valueChanged.connect(self._interval_changed)
+        fs.addRow("Слайдшоу", self.interval)
+        self.slide_chk = QCheckBox("Запустить слайдшоу")
+        self.slide_chk.toggled.connect(self.toggle_slideshow)
+        fs.addRow(self.slide_chk)
+        self.filter_box = QComboBox()
+        self.filter_box.addItems(["Все файлы", "Изображения", "PDF"])
+        self.filter_box.setCurrentIndex(["all", "img", "pdf"].index(self.filter_mode))
+        self.filter_box.currentIndexChanged.connect(self._filter_changed)
+        fs.addRow("Фильтр", self.filter_box)
+        self.arrows_chk = QCheckBox("Стрелки поверх изображения")
+        self.arrows_chk.setChecked(True)
+        self.arrows_chk.toggled.connect(self._arrows_toggled)
+        fs.addRow(self.arrows_chk)
+        self.autohide = QCheckBox("Скрывать стрелки в покое")
+        self.autohide.toggled.connect(self._arrows_toggled)
+        fs.addRow(self.autohide)
+        self.preload = QCheckBox("Предзагрузка соседних файлов")
+        self.preload.setChecked(True)
+        fs.addRow(self.preload)
+        pv.addWidget(g_show)
+
+        g_pdf = QGroupBox("Навигатор PDF")
+        fp = QFormLayout(g_pdf)
+        self.thumbs_chk = QCheckBox("Показывать страницы")
+        self.thumbs_chk.setChecked(True)
+        self.thumbs_chk.toggled.connect(self._thumbs_toggled)
+        fp.addRow(self.thumbs_chk)
+        self.thumb_size = QSlider(Qt.Orientation.Horizontal)
+        self.thumb_size.setRange(70, 220)
+        self.thumb_size.setValue(110)
+        self.thumb_size.valueChanged.connect(self._thumb_resized)
+        fp.addRow("Размер", self.thumb_size)
+        pv.addWidget(g_pdf)
+
+        g_act = QGroupBox("Действия")
+        va = QVBoxLayout(g_act)
+        b_reset = QPushButton("Сбросить вид")
+        b_reset.setObjectName("ghost")
+        b_reset.clicked.connect(self.reset_view)
+        b_export = QPushButton("💾  Сохранить кадр…")
+        b_export.clicked.connect(self.export_frame)
+        b_trash = QPushButton("🗑  В корзину")
+        b_trash.setObjectName("danger")
+        b_trash.clicked.connect(self.trash_current)
+        va.addWidget(b_reset)
+        va.addWidget(b_export)
+        va.addWidget(b_trash)
+        pv.addWidget(g_act)
+
+        g_info = QGroupBox("Файл")
+        fi = QVBoxLayout(g_info)
+        self.info_name = QLabel("—")
+        self.info_name.setWordWrap(True)
+        self.info_meta = QLabel("—")
+        self.info_meta.setObjectName("hint")
+        self.info_meta.setWordWrap(True)
+        fi.addWidget(self.info_name)
+        fi.addWidget(self.info_meta)
+        pv.addWidget(g_info)
+        pv.addStretch(1)
+
+        self.panel.setWidget(host)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.addWidget(left)
+        split.addWidget(self.panel)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 0)
+        split.setSizes([960, 300])
+        self.setCentralWidget(split)
+
+        self.setStatusBar(QStatusBar())
+        self.status_info = QLabel("")
+        self.statusBar().addPermanentWidget(self.status_info)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._context_menu)
+
     def _make_toolbar(self):
         tb = QToolBar("Главная")
         tb.setMovable(False)
         self.addToolBar(tb)
 
-        def act(text, slot, shortcut=None, checkable=False):
+        def act(text, slot, sc=None, check=False):
             a = QAction(text, self)
             a.triggered.connect(slot)
-            if shortcut:
-                a.setShortcut(QKeySequence(shortcut))
-            if checkable:
+            if sc:
+                a.setShortcut(QKeySequence(sc))
+            if check:
                 a.setCheckable(True)
             tb.addAction(a)
             return a
 
-        act("Открыть", self.open_folder_dialog, "O")
+        act("📁 Открыть", self.open_folder_dialog, "O")
+        tb.addSeparator()
         act("◀", self.prev_item)
         act("▶", self.next_item)
+        tb.addSeparator()
         act("−", lambda *a: self.zoom_step(0.8))
         act("+", lambda *a: self.zoom_step(1.25))
         act("Вписать", self.fit_view, "F")
-        act("100%", self.actual_size)
-        act("Повернуть", self.rotate_view, "R")
-        self.slide_action = act("Слайдшоу", self.toggle_slideshow, "S", checkable=True)
-        act("Полный экран", self.toggle_fullscreen, "F11")
-        act("Обновления", lambda *a: self.check_updates(silent=False), "U")
+        act("100%", self.actual_size, "1")
+        act("↻", self.rotate_view, "R")
+        self.slide_action = act("▶ Слайдшоу", self._slide_action, "S", True)
+        self.thumb_action = act("🗂 Страницы", self._thumb_action, "T", True)
+        self.thumb_action.setChecked(True)
+        act("🔍 Поиск", self.toggle_search, "Ctrl+F")
+        act("⛶", self.toggle_fullscreen, "F11")
+        act("⟳ Обновления", lambda *a: self.check_updates(False), "U")
 
-    # ---------- файлы ----------
-    def load_folder(self, folder_path):
-        self.items = []
-        self.current_doc = None
-        self.folder = folder_path
-        files = sorted((f for f in os.listdir(folder_path)
-                        if os.path.isfile(os.path.join(folder_path, f))), key=natkey)
-        for f in files:
+    def _restore_panel(self):
+        self.interval.setValue(int(self.settings.value("interval", 3)))
+        self.thumb_size.setValue(int(self.settings.value("thumb_size", 110)))
+        self.bg_box.setCurrentText(self.settings.value("bg", "Тёмный"))
+        self.smooth.setChecked(self.settings.value("smooth", "1") == "1")
+        self.preload.setChecked(self.settings.value("preload", "1") == "1")
+        self.arrows_chk.setChecked(self.settings.value("arrows", "1") == "1")
+        self.autohide.setChecked(self.settings.value("autohide", "0") == "1")
+        self.thumbs_chk.setChecked(self.settings.value("thumbs", "1") == "1")
+        self._bg_changed(self.bg_box.currentText())
+
+    # ---------------- папки ----------------
+    def open_folder_dialog(self, *a):
+        folder = QFileDialog.getExistingDirectory(self, "Выберите папку", self.folder or "")
+        if folder:
+            self.load_folder(folder)
+
+    def _filter_changed(self, i):
+        self.filter_mode = ["all", "img", "pdf"][i]
+        self.settings.setValue("filter", self.filter_mode)
+        if self.folder:
+            self.load_folder(self.folder)
+
+    def load_folder(self, folder, select=None):
+        if self.current_doc:
+            self.current_doc.close()
+            self.current_doc = None
+        self.loader.clear()
+        self.cache.clear()
+        self.thumbs.clear()
+        self.thumb_pdf = None
+        self.folder = folder
+        items = []
+        try:
+            names = sorted((f for f in os.listdir(folder)
+                            if os.path.isfile(os.path.join(folder, f))), key=natkey)
+        except Exception as e:
+            QMessageBox.warning(self, "Ошибка", f"Не удалось открыть папку:\n{e}")
+            return
+        for f in names:
             ext = os.path.splitext(f)[1].lower()
-            full = os.path.join(folder_path, f)
-            if ext in IMG_EXTS:
-                self.items.append({'type': 'img', 'path': full, 'page': 0, 'name': f})
-            elif ext == '.pdf':
+            full = os.path.join(folder, f)
+            is_img, is_pdf = ext in IMG_EXTS, ext == ".pdf"
+            if self.filter_mode == "img" and not is_img:
+                continue
+            if self.filter_mode == "pdf" and not is_pdf:
+                continue
+            if is_img:
+                items.append({"type": "img", "path": full, "page": 0, "name": f})
+            elif is_pdf:
                 try:
                     doc = fitz.open(full)
                     for p in range(len(doc)):
-                        self.items.append({'type': 'pdf', 'path': full, 'page': p,
-                                           'name': f"{f} [стр. {p + 1}]"})
+                        items.append({"type": "pdf", "path": full, "page": p,
+                                      "name": f"{f} [стр. {p + 1}]"})
                     doc.close()
                 except Exception as e:
-                    print(f"Ошибка чтения PDF {f}: {e}")
-        self.settings.setValue("last_folder", folder_path)
-        self.current_index = 0
+                    print(f"PDF error {f}: {e}")
+        if not items:
+            QMessageBox.information(self, "Пусто", "В папке нет подходящих файлов.")
+            self.items = []
+            self.stack.setCurrentIndex(0)
+            return
+        self.items = items
+        self.idx = 0
+        target = select or self.settings.value(f"pos/{folder}", "")
+        for i, it in enumerate(items):
+            if it["name"] == target or os.path.basename(it["path"]) == target:
+                self.idx = i
+                break
+        self.settings.setValue("last_folder", folder)
+        self.stack.setCurrentIndex(1)
+        self.search_changed(self.view.search.text())
         self.show_current()
 
-    def get_pixmap(self, item):
-        if item['type'] == 'img':
-            reader = QImageReader(item['path'])
-            reader.setAutoTransform(True)   # учёт EXIF-ориентации
-            img = reader.read()
-            if not img.isNull():
-                return QPixmap.fromImage(img)
-            return QPixmap(item['path'])
-        if not self.current_doc or self.current_doc.name != item['path']:
-            if self.current_doc:
-                self.current_doc.close()
-            self.current_doc = fitz.open(item['path'])
-        page = self.current_doc[item['page']]
-        pix = page.get_pixmap(dpi=150)
-        pm = QPixmap()
-        pm.loadFromData(pix.tobytes("png"))
-        return pm
+    def _image_for(self, item):
+        key = (item["path"], item["page"])
+        if key in self.cache:
+            self.cache.move_to_end(key)
+            return QPixmap.fromImage(self.cache[key])
+        if item["type"] == "img":
+            r = QImageReader(item["path"])
+            r.setAutoTransform(True)
+            img = r.read()
+            if img.isNull():
+                return QPixmap(item["path"])
+        else:
+            if not self.current_doc or self.current_doc.name != item["path"]:
+                if self.current_doc:
+                    self.current_doc.close()
+                self.current_doc = fitz.open(item["path"])
+            pix = self.current_doc[item["page"]].get_pixmap(dpi=150)
+            img = QImage.fromData(pix.tobytes("png"))
+        self._store(key, img)
+        return QPixmap.fromImage(img)
 
-    # ---------- отображение ----------
+    def _store(self, key, img):
+        self.cache[key] = img
+        self.cache.move_to_end(key)
+        while len(self.cache) > 10:
+            self.cache.popitem(last=False)
+
+    def _on_loaded(self, path, page, img):
+        self._store((path, page), img)
+
+    def _preload(self):
+        if not self.preload.isChecked() or not self.items:
+            return
+        tasks = []
+        for d in (1, -1, 2, -2):
+            j = self.idx + d
+            if 0 <= j < len(self.items):
+                it = self.items[j]
+                if (it["path"], it["page"]) not in self.cache:
+                    tasks.append(("img" if it["type"] == "img" else "pdf", it["path"], it["page"]))
+        if tasks:
+            self.loader.submit(tasks)
+
+    # ---------------- отображение ----------------
     def show_current(self):
         self.rotation = 0
         self.zoom = None
         if not self.items:
-            self.label.setText("Папка пуста или нет поддерживаемых файлов")
-            self.status_bar.showMessage("Нет файлов")
             return
-        self._raw = self.get_pixmap(self.items[self.current_index])
+        self._raw = self._image_for(self.items[self.idx])
         self.apply_view()
+        self._preload()
+        self._sync_thumbs()
+        self.settings.setValue(f"pos/{self.folder}", self.items[self.idx]["name"])
 
     def apply_view(self):
         if self._raw is None:
@@ -194,35 +702,89 @@ class UniversalViewer(QMainWindow):
         if self.rotation:
             pm = pm.transformed(QTransform().rotate(self.rotation),
                                 Qt.TransformationMode.SmoothTransformation)
-        vp = self.scroll_area.viewport().size()
+        self._base = pm
+        mode = (Qt.TransformationMode.SmoothTransformation if self.smooth.isChecked()
+                else Qt.TransformationMode.FastTransformation)
+        vp = self.scroll.viewport().size()
         if self.zoom is None:
-            self.scroll_area.setWidgetResizable(True)
-            scaled = pm.scaled(vp, Qt.AspectRatioMode.KeepAspectRatio,
-                               Qt.TransformationMode.SmoothTransformation)
+            self.scroll.setWidgetResizable(True)
+            scaled = pm.scaled(vp, Qt.AspectRatioMode.KeepAspectRatio, mode)
+            pct = min(vp.width() / max(1, pm.width()), vp.height() / max(1, pm.height())) * 100
             ztext = "вписано"
         else:
-            self.scroll_area.setWidgetResizable(False)
-            scaled = pm.scaled(int(pm.width() * self.zoom), int(pm.height() * self.zoom),
-                               Qt.AspectRatioMode.KeepAspectRatio,
-                               Qt.TransformationMode.SmoothTransformation)
-            ztext = f"{int(self.zoom * 100)}%"
+            self.scroll.setWidgetResizable(False)
+            scaled = pm.scaled(max(1, int(pm.width() * self.zoom)),
+                               max(1, int(pm.height() * self.zoom)),
+                               Qt.AspectRatioMode.KeepAspectRatio, mode)
+            pct = self.zoom * 100
+            ztext = f"{int(pct)}%"
         self.label.setPixmap(scaled)
         self.label.resize(scaled.size())
-        item = self.items[self.current_index]
-        self.setWindowTitle(f"{item['name']} - Просмотрщик")
-        self.status_bar.showMessage(
-            f"{self.current_index + 1} / {len(self.items)} | {item['name']} | {ztext}")
+        self._sync = True
+        self.z_slider.setValue(max(5, min(1200, int(pct))))
+        self.z_value.setText(ztext)
+        self.rot_box.setCurrentIndex(self.rotation // 90)
+        self._sync = False
+        self.view.btn_prev.setEnabled(self.idx > 0)
+        self.view.btn_next.setEnabled(self.idx < len(self.items) - 1)
+        self.scroll.viewport().setCursor(Qt.CursorShape.OpenHandCursor if self.zoom is not None
+                                         else Qt.CursorShape.ArrowCursor)
+        it = self.items[self.idx]
+        self.setWindowTitle(f"{it['name']} — Universal Viewer")
+        self.statusBar().showMessage(f"{self.idx + 1} / {len(self.items)}    {it['name']}")
+        self.status_info.setText(f"{ztext}  ·  {pm.width()}×{pm.height()} px ")
+        self.info_name.setText(it["name"])
+        try:
+            size = os.path.getsize(it["path"]) / 1024
+            meta = f"{size:,.0f} КБ · {pm.width()}×{pm.height()} px"
+        except Exception:
+            meta = f"{pm.width()}×{pm.height()} px"
+        if it["type"] == "pdf":
+            total = sum(1 for x in self.items if x["path"] == it["path"])
+            meta += f" · страница {it['page'] + 1} из {total}"
+        self.info_meta.setText(meta)
+        self._arrows_toggled()
+
+    def _clamp(self, z):
+        return max(0.05, min(12.0, z))
 
     def zoom_step(self, factor):
-        if self._raw is None:
+        if self._base is None:
             return
-        if self.zoom is None:
-            vp = self.scroll_area.viewport().size()
-            base = min(vp.width() / max(1, self._raw.width()),
-                       vp.height() / max(1, self._raw.height()))
-            self.zoom = base
-        self.zoom = max(0.05, min(10.0, self.zoom * factor))
+        vp = self.scroll.viewport().size()
+        base = self.zoom if self.zoom is not None else min(
+            vp.width() / max(1, self._base.width()), vp.height() / max(1, self._base.height()))
+        self.zoom = self._clamp(base * factor)
         self.apply_view()
+
+    def zoom_at(self, factor, anchor):
+        if self._base is None:
+            return
+        cur = self.label.pixmap().size() if self.label.pixmap() else self._base.size()
+        hx = self.scroll.horizontalScrollBar().value()
+        vy = self.scroll.verticalScrollBar().value()
+        ix = (hx + anchor.x()) / max(1, cur.width())
+        iy = (vy + anchor.y()) / max(1, cur.height())
+        self.zoom_step(factor)
+        new = self.label.pixmap().size()
+        self.scroll.horizontalScrollBar().setValue(int(ix * new.width() - anchor.x()))
+        self.scroll.verticalScrollBar().setValue(int(iy * new.height() - anchor.y()))
+
+    def _zoom_slider(self, v):
+        if self._sync or self._base is None:
+            return
+        self.zoom = self._clamp(v / 100.0)
+        self.apply_view()
+
+    def _rot_changed(self, i):
+        if self._sync:
+            return
+        self.rotation = i * 90
+        self.apply_view()
+
+    def _bg_changed(self, name):
+        self.label.setStyleSheet(f"background:{BACKGROUNDS.get(name, '#121319')};")
+        self.settings.setValue("bg", name)
 
     def fit_view(self, *a):
         self.zoom = None
@@ -236,91 +798,303 @@ class UniversalViewer(QMainWindow):
         self.rotation = (self.rotation + 90) % 360
         self.apply_view()
 
-    # ---------- навигация ----------
+    def reset_view(self, *a):
+        self.rotation = 0
+        self.zoom = None
+        self.scroll.horizontalScrollBar().setValue(0)
+        self.scroll.verticalScrollBar().setValue(0)
+        self.apply_view()
+
+    # ---------------- навигация ----------------
+    def goto_index(self, i):
+        if 0 <= i < len(self.items):
+            self._stop_slide()
+            self.idx = i
+            self.show_current()
+
     def _stop_slide(self):
         if self.slide_timer.isActive():
             self.slide_timer.stop()
             self.slide_action.setChecked(False)
+            self.slide_chk.setChecked(False)
 
     def next_item(self, *a):
         self._stop_slide()
-        if self.items and self.current_index < len(self.items) - 1:
-            self.current_index += 1
+        if self.items and self.idx < len(self.items) - 1:
+            self.idx += 1
             self.show_current()
 
     def prev_item(self, *a):
         self._stop_slide()
-        if self.items and self.current_index > 0:
-            self.current_index -= 1
+        if self.items and self.idx > 0:
+            self.idx -= 1
             self.show_current()
 
     def _slide_next(self):
-        if not self.items:
-            return
-        self.current_index = (self.current_index + 1) % len(self.items)
-        self.show_current()
+        if self.items:
+            self.idx = (self.idx + 1) % len(self.items)
+            self.show_current()
+
+    def _interval_changed(self, v):
+        self.slide_timer.setInterval(v * 1000)
+        self.settings.setValue("interval", v)
 
     def toggle_slideshow(self, checked):
-        if checked:
-            self.slide_timer.start()
-        else:
-            self.slide_timer.stop()
+        self.slide_action.setChecked(bool(checked))
+        self.slide_chk.setChecked(bool(checked))
+        self.slide_timer.start() if checked else self.slide_timer.stop()
+
+    def _slide_action(self, checked):
+        self.toggle_slideshow(checked)
 
     def toggle_fullscreen(self, *a):
-        if self.isFullScreen():
-            self.showNormal()
+        self.showNormal() if self.isFullScreen() else self.showFullScreen()
+
+    # ---------------- стрелки ----------------
+    def _arrows_toggled(self, *a):
+        on = self.arrows_chk.isChecked()
+        self.settings.setValue("arrows", "1" if on else "0")
+        self.settings.setValue("autohide", "1" if self.autohide.isChecked() else "0")
+        vis = on and bool(self.items) and not (self.autohide.isChecked() and self.hide_timer.isActive())
+        self.view.btn_prev.setVisible(vis)
+        self.view.btn_next.setVisible(vis)
+        if on and self.autohide.isChecked():
+            self.hide_timer.start()
+
+    def _arrows_idle(self):
+        if self.autohide.isChecked():
+            self.view.btn_prev.hide()
+            self.view.btn_next.hide()
+
+    def _arrows_wake(self):
+        if self.arrows_chk.isChecked() and self.items:
+            self.view.btn_prev.show()
+            self.view.btn_next.show()
+            self.view.btn_prev.raise_()
+            self.view.btn_next.raise_()
+            if self.autohide.isChecked():
+                self.hide_timer.start()
+
+    # ---------------- поиск ----------------
+    def toggle_search(self, *a):
+        bar = self.view.searchbar
+        if bar.isVisible():
+            bar.hide()
         else:
-            self.showFullScreen()
+            bar.show()
+            self.view.search.setFocus()
+            self.view.search.selectAll()
+            self.search_changed(self.view.search.text())
 
-    def open_folder_dialog(self, *a):
-        folder = QFileDialog.getExistingDirectory(self, "Выберите папку", self.folder or "")
-        if folder:
-            self.load_folder(folder)
+    def search_changed(self, text):
+        q = text.strip().lower()
+        self.matches = [i for i, it in enumerate(self.items) if q and q in it["name"].lower()]
+        self.match_pos = -1
+        self.view.count.setText(f"0 / {len(self.matches)}" if not self.matches
+                                else f"1 / {len(self.matches)}")
+        if self.matches:
+            nxt = next((k for k, i in enumerate(self.matches) if i >= self.idx), 0)
+            self.match_pos = nxt
+            self.view.count.setText(f"{nxt + 1} / {len(self.matches)}")
 
-    # ---------- мышь: зум и панорама ----------
+    def search_step(self, direction):
+        if not self.matches:
+            return
+        self.match_pos = (self.match_pos + direction) % len(self.matches)
+        self.view.count.setText(f"{self.match_pos + 1} / {len(self.matches)}")
+        self.goto_index(self.matches[self.match_pos])
+
+    # ---------------- PDF навигатор ----------------
+    def _thumb_action(self, checked):
+        self.thumbs_chk.setChecked(bool(checked))
+
+    def _thumbs_toggled(self, *a):
+        self.settings.setValue("thumbs", "1" if self.thumbs_chk.isChecked() else "0")
+        self.thumb_action.setChecked(self.thumbs_chk.isChecked())
+        self._sync_thumbs()
+
+    def _thumb_resized(self, *a):
+        self.settings.setValue("thumb_size", self.thumb_size.value())
+        self._sync_thumbs()
+
+    def _sync_thumbs(self):
+        if not self.items or not self.thumbs_chk.isChecked():
+            self.view.strip.hide()
+            return
+        it = self.items[self.idx]
+        if it["type"] != "pdf":
+            self.view.strip.hide()
+            return
+        path = it["path"]
+        w = self.thumb_size.value()
+        self.view.strip.setFixedHeight(w + 36)
+        self.view.strip.show()
+        if self.thumb_pdf != path:
+            self.thumb_pdf = path
+            while self.view.strip_lay.count():
+                item = self.view.strip_lay.takeAt(0)
+                if item.widget():
+                    item.widget().deleteLater()
+            self.thumb_buttons = []
+            pages = [(i, x["page"]) for i, x in enumerate(self.items) if x["path"] == path]
+            tasks = []
+            for gi, page in pages:
+                b = QPushButton(str(page + 1))
+                b.setStyleSheet(THUMB_CSS)
+                b.setCheckable(True)
+                b.setFixedSize(w, w)
+                b.setIconSize(QSize(w - 10, w - 10))
+                b.clicked.connect(lambda _=False, g=gi: self.goto_index(g))
+                self.view.strip_lay.addWidget(b)
+                self.thumb_buttons.append((page, b))
+                if (path, page) not in self.thumbs:
+                    tasks.append(("thumb", path, page))
+            self.view.strip_lay.addStretch(1)
+            if tasks:
+                self.loader.submit(tasks)
+        for page, b in self.thumb_buttons:
+            b.setFixedSize(w, w)
+            b.setIconSize(QSize(w - 10, w - 10))
+            b.setChecked(page == it["page"])
+            img = self.thumbs.get((path, page))
+            if img is not None:
+                b.setIcon(QIcon(QPixmap.fromImage(img)))
+        for page, b in self.thumb_buttons:
+            if page == it["page"]:
+                self.view.strip.ensureWidgetVisible(b, 60, 0)
+                break
+
+    def _on_thumb(self, path, page, img):
+        self.thumbs[(path, page)] = img
+        if path == self.thumb_pdf:
+            w = self.thumb_size.value()
+            for p, b in self.thumb_buttons:
+                if p == page:
+                    b.setIcon(QIcon(QPixmap.fromImage(img)))
+                    b.setIconSize(QSize(w - 10, w - 10))
+                    break
+
+    # ---------------- действия ----------------
+    def export_frame(self, *a):
+        if self._base is None:
+            return
+        it = self.items[self.idx]
+        stem = os.path.splitext(it["name"])[0].replace("[", "").replace("]", "")
+        path, _ = QFileDialog.getSaveFileName(self, "Сохранить кадр",
+                                              os.path.join(self.folder or "", stem + ".png"),
+                                              "PNG (*.png);;JPEG (*.jpg)")
+        if path:
+            if self._base.save(path):
+                self.statusBar().showMessage(f"Сохранено: {path}", 5000)
+            else:
+                QMessageBox.warning(self, "Ошибка", "Не удалось сохранить файл.")
+
+    def trash_current(self, *a):
+        if not self.items:
+            return
+        it = self.items[self.idx]
+        if QMessageBox.question(self, "В корзину",
+                                f"Переместить в корзину?\n\n{os.path.basename(it['path'])}",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+                                ) != QMessageBox.StandardButton.Yes:
+            return
+        if not send_to_trash(it["path"]):
+            QMessageBox.warning(self, "Ошибка", "Не удалось переместить файл в корзину.")
+            return
+        path = it["path"]
+        self._stop_slide()
+        if self.current_doc and self.current_doc.name == path:
+            self.current_doc.close()
+            self.current_doc = None
+        self.items = [x for x in self.items if x["path"] != path]
+        for k in list(self.cache):
+            if k[0] == path:
+                del self.cache[k]
+        for k in list(self.thumbs):
+            if k[0] == path:
+                del self.thumbs[k]
+        self.thumb_pdf = None
+        self.statusBar().showMessage(f"В корзине: {os.path.basename(path)}", 5000)
+        if not self.items:
+            self._raw = self._base = None
+            self.label.clear()
+            self.view.strip.hide()
+            self.stack.setCurrentIndex(0)
+            return
+        self.idx = min(self.idx, len(self.items) - 1)
+        self.search_changed(self.view.search.text())
+        self.show_current()
+
+    # ---------------- мышь ----------------
     def eventFilter(self, obj, event):
-        if obj is self.scroll_area.viewport():
+        if obj is self.scroll.viewport():
             t = event.type()
             if t == QEvent.Type.Wheel:
-                self.zoom_step(1.25 if event.angleDelta().y() > 0 else 0.8)
+                self.zoom_at(1.25 if event.angleDelta().y() > 0 else 0.8, event.position().toPoint())
                 return True
             if t == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+                self._arrows_wake()
                 if self.zoom is not None:
+                    self._drag = True
                     self._drag_pos = event.position().toPoint()
+                    self.scroll.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
                     return True
-            elif t == QEvent.Type.MouseMove and self._drag_pos is not None:
-                d = event.position().toPoint() - self._drag_pos
-                self._drag_pos = event.position().toPoint()
-                h = self.scroll_area.horizontalScrollBar()
-                v = self.scroll_area.verticalScrollBar()
-                h.setValue(h.value() - d.x())
-                v.setValue(v.value() - d.y())
+            elif t == QEvent.Type.MouseMove:
+                if self._drag:
+                    d = event.position().toPoint() - self._drag_pos
+                    self._drag_pos = event.position().toPoint()
+                    self.scroll.horizontalScrollBar().setValue(
+                        self.scroll.horizontalScrollBar().value() - d.x())
+                    self.scroll.verticalScrollBar().setValue(
+                        self.scroll.verticalScrollBar().value() - d.y())
+                    return True
+                self._arrows_wake()
+            elif t == QEvent.Type.MouseButtonRelease and self._drag:
+                self._drag = False
+                self.scroll.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
                 return True
-            elif t == QEvent.Type.MouseButtonRelease:
-                self._drag_pos = None
         return super().eventFilter(obj, event)
 
     def keyPressEvent(self, event):
         k = event.key()
+        ctrl = event.modifiers() & Qt.KeyboardModifier.ControlModifier
+        shift = event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+        if k == Qt.Key.Key_Escape:
+            if self.view.searchbar.isVisible():
+                self.view.searchbar.hide()
+            elif self.isFullScreen():
+                self.showNormal()
+            else:
+                self.close()
+            return
+        if self.view.search.hasFocus() and k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.search_step(-1 if shift else 1)
+            return
         if k in (Qt.Key.Key_Right, Qt.Key.Key_Space, Qt.Key.Key_PageDown):
             self.next_item()
         elif k in (Qt.Key.Key_Left, Qt.Key.Key_PageUp):
             self.prev_item()
         elif k == Qt.Key.Key_Home and self.items:
-            self._stop_slide(); self.current_index = 0; self.show_current()
+            self.goto_index(0)
         elif k == Qt.Key.Key_End and self.items:
-            self._stop_slide(); self.current_index = len(self.items) - 1; self.show_current()
+            self.goto_index(len(self.items) - 1)
         elif k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
             self.zoom_step(1.25)
         elif k == Qt.Key.Key_Minus:
             self.zoom_step(0.8)
-        elif k == Qt.Key.Key_1:
-            self.actual_size()
-        elif k == Qt.Key.Key_Escape:
-            if self.isFullScreen():
-                self.showNormal()
-            else:
-                self.close()
+        elif k == Qt.Key.Key_0:
+            self.fit_view()
+        elif k == Qt.Key.Key_R:
+            self.rotation = (self.rotation - 90) % 360 if shift else (self.rotation + 90) % 360
+            self.apply_view()
+        elif k == Qt.Key.Key_Delete:
+            self.trash_current()
+        elif k == Qt.Key.Key_S and ctrl:
+            self.export_frame()
+        elif k == Qt.Key.Key_C and ctrl and self.items:
+            text = self.items[self.idx]["path"] if shift else self.items[self.idx]["name"]
+            QApplication.clipboard().setText(text)
+            self.statusBar().showMessage("Скопировано в буфер обмена", 3000)
         else:
             super().keyPressEvent(event)
 
@@ -328,7 +1102,44 @@ class UniversalViewer(QMainWindow):
         super().resizeEvent(event)
         self.apply_view()
 
-    # ---------- обновления ----------
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        for url in e.mimeData().urls():
+            p = url.toLocalFile()
+            if os.path.isdir(p):
+                self.load_folder(p)
+                break
+            if os.path.isfile(p):
+                self.load_folder(os.path.dirname(p), select=os.path.basename(p))
+                break
+
+    def _context_menu(self, pos):
+        m = QMenu(self)
+        m.addAction("📁 Открыть папку…", self.open_folder_dialog)
+        if self.folder:
+            m.addAction("🗔 Показать папку в проводнике",
+                        lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.folder)))
+        if self.items:
+            m.addSeparator()
+            m.addAction("Копировать имя файла",
+                        lambda: QApplication.clipboard().setText(self.items[self.idx]["name"]))
+            m.addAction("Копировать полный путь",
+                        lambda: QApplication.clipboard().setText(self.items[self.idx]["path"]))
+            m.addAction("💾 Сохранить кадр…", self.export_frame)
+            m.addAction("🗑 В корзину", self.trash_current)
+            m.addSeparator()
+            m.addAction("↻ Повернуть", self.rotate_view)
+            m.addAction("Вписать (F)", self.fit_view)
+            m.addAction("100% (1)", self.actual_size)
+            m.addAction("🔍 Поиск (Ctrl+F)", self.toggle_search)
+        m.addSeparator()
+        m.addAction("⟳ Проверить обновления", lambda: self.check_updates(False))
+        m.exec(self.mapToGlobal(pos))
+
+    # ---------------- обновления ----------------
     def check_updates(self, silent=True):
         if self._upd is not None and self._upd.isRunning():
             return
@@ -339,32 +1150,34 @@ class UniversalViewer(QMainWindow):
     def _on_update_result(self, res, silent):
         if not res["ok"]:
             if not silent:
-                QMessageBox.warning(self, "Обновление",
-                                    f"Не удалось проверить обновления:\n{res['error']}")
+                QMessageBox.warning(self, "Обновление", f"Не удалось проверить:\n{res['error']}")
             return
-        tag = res["tag"]
-        if vtuple(tag) <= vtuple(__version__):
+        if vtuple(res["tag"]) <= vtuple(__version__):
             if not silent:
-                QMessageBox.information(self, "Обновление",
-                                        f"Установлена последняя версия ({__version__}).")
+                QMessageBox.information(self, "Обновление", f"У вас последняя версия ({__version__}).")
             return
-        url = pick_asset(res["assets"]) or res["url"] or \
-            f"https://github.com/{GITHUB_REPO}/releases/latest"
-        answer = QMessageBox.question(
-            self, "Доступно обновление",
-            f"Доступна версия {tag.lstrip('v')} (у вас {__version__}).\n"
-            "Открыть страницу загрузки?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-        if answer == QMessageBox.StandardButton.Yes:
+        url = pick_asset(res["assets"]) or res["url"] or f"https://github.com/{GITHUB_REPO}/releases/latest"
+        if QMessageBox.question(self, "Доступно обновление",
+                                f"Доступна версия {res['tag'].lstrip('v')} (у вас {__version__}).\n"
+                                "Открыть страницу загрузки?",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+                                ) == QMessageBox.StandardButton.Yes:
             QDesktopServices.openUrl(QUrl(url))
 
     def closeEvent(self, event):
         self.slide_timer.stop()
+        self.hide_timer.stop()
+        self.loader.stop()
+        self.loader.wait(2000)
         if self.current_doc:
             self.current_doc.close()
         self.settings.setValue("geometry", self.saveGeometry())
+        self.settings.setValue("smooth", "1" if self.smooth.isChecked() else "0")
+        self.settings.setValue("preload", "1" if self.preload.isChecked() else "0")
         if self.folder:
             self.settings.setValue("last_folder", self.folder)
+            if self.items:
+                self.settings.setValue(f"pos/{self.folder}", self.items[self.idx]["name"])
         super().closeEvent(event)
 
 
