@@ -1,0 +1,92 @@
+import io
+import os
+from collections import OrderedDict
+
+from PIL import Image, ImageOps
+
+from uvk.config import IMG_EXTS, FULL_MAX_W, THUMB_W, CACHE_MAX
+from uvk.helpers import natkey
+
+
+def scan(folder, pdf, sort_mode="Имя"):
+    try:
+        names = os.listdir(folder)
+    except Exception:
+        return []
+    paths = [os.path.join(folder, n) for n in names
+             if os.path.isfile(os.path.join(folder, n))]
+    if sort_mode == "Дата":
+        paths.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    elif sort_mode == "Размер":
+        paths.sort(key=lambda p: os.path.getsize(p), reverse=True)
+    else:
+        paths.sort(key=lambda p: natkey(os.path.basename(p)))
+    items = []
+    for path in paths:
+        name = os.path.basename(path)
+        ext = os.path.splitext(name)[1].lower()
+        if ext in IMG_EXTS:
+            items.append({"type": "img", "path": path, "page": 0, "name": name})
+        elif ext == ".pdf":
+            try:
+                n = pdf.count(path)
+                for p in range(n):
+                    items.append({"type": "pdf", "path": path, "page": p,
+                                  "name": "{} [стр. {}]".format(name, p + 1)})
+            except Exception:
+                pass
+    return items
+
+
+def _encode(im):
+    buf = io.BytesIO()
+    if im.mode in ("RGBA", "LA", "P"):
+        im.convert("RGBA").save(buf, "PNG")
+        return buf.getvalue(), "png"
+    im.convert("RGB").save(buf, "JPEG", quality=92)
+    return buf.getvalue(), "jpg"
+
+
+def image_bytes(path, max_w=FULL_MAX_W, rotate=0):
+    im = Image.open(path)
+    try:
+        im.draft("RGB", (max_w, max_w))
+    except Exception:
+        pass
+    im = ImageOps.exif_transpose(im)
+    if im.width > max_w:
+        im = im.resize((max_w, max(1, int(im.height * max_w / im.width))), Image.LANCZOS)
+    if rotate:
+        im = im.rotate(-rotate, expand=True)
+    return _encode(im)
+
+
+def thumb_bytes(path, rotate=0):
+    return image_bytes(path, max_w=THUMB_W, rotate=rotate)
+
+
+def rotate_bytes(data, ext, rotate):
+    im = Image.open(io.BytesIO(data))
+    im = im.rotate(-rotate, expand=True)
+    return _encode(im)
+
+
+class TextureCache:
+    def __init__(self, limit=CACHE_MAX):
+        self.limit = limit
+        self.d = OrderedDict()
+
+    def get(self, key):
+        if key in self.d:
+            self.d.move_to_end(key)
+            return self.d[key]
+        return None
+
+    def put(self, key, value):
+        self.d[key] = value
+        self.d.move_to_end(key)
+        while len(self.d) > self.limit:
+            self.d.popitem(last=False)
+
+    def clear(self):
+        self.d.clear()
