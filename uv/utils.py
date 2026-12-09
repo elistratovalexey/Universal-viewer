@@ -68,3 +68,13 @@ def send_to_trash(path):
         return True
     except Exception:
         return False
+
+
+def kind_full(item):
+    t = item.get("type")
+    return "cbz" if t == "cbz" else ("img" if t == "img" else "pdf")
+
+
+def kind_thumb(item):
+    t = item.get("type")
+    return "thumb_cbz" if t == "cbz" else ("thumb_img" if t == "img" else "thumb_pdf")

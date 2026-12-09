@@ -90,3 +90,14 @@ class TextureCache:
 
     def clear(self):
         self.d.clear()
+
+
+def cbz_bytes(path, index, max_w, rotate=0):
+    from core.archives import read_index
+    raw = read_index(path, index)
+    im = Image.open(io.BytesIO(raw))
+    if im.width > max_w:
+        im = im.resize((max_w, max(1, int(im.height * max_w / im.width))), Image.LANCZOS)
+    if rotate:
+        im = im.rotate(-rotate, expand=True)
+    return _encode(im)

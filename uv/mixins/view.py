@@ -46,7 +46,7 @@ class ViewMixin:
                 if self.folder:
                     self.settings.setValue(f"pos/{self.folder}", item["name"])
                 return
-        self._raw = self._image_for(item)
+        self._raw = self._compose_raw(item)
         self.apply_view()
         self._preload()
         self._sync_strip()
@@ -66,6 +66,7 @@ class ViewMixin:
             tr.scale(1, -1)
         if not tr.isIdentity():
             pm = pm.transformed(tr, Qt.TransformationMode.SmoothTransformation)
+        pm = self._post_transform(pm)
         self._base = pm
         mode = (Qt.TransformationMode.SmoothTransformation if self.smooth.isChecked()
                 else Qt.TransformationMode.FastTransformation)

@@ -4,6 +4,7 @@ from PyQt6.QtWidgets import QPushButton
 
 from uv.config import STRIP_MAX
 from uv.theme import THUMB_CSS
+from uv.utils import kind_thumb
 
 
 class StripMixin:
@@ -46,8 +47,7 @@ class StripMixin:
                     continue
                 k = (it["path"], it["page"])
                 if k not in self.thumbs:
-                    tasks.append(("thumb_img" if it["type"] == "img" else "thumb_pdf",
-                                  it["path"], it["page"]))
+                    tasks.append((kind_thumb(it), it["path"], it["page"]))
         if tasks:
             self.loader.submit(tasks)
 

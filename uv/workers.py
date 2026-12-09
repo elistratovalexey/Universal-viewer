@@ -79,7 +79,24 @@ class Loader(QThread):
                 break
             kind, path, page = task
             try:
-                if kind == "img":
+                if kind in ("cbz", "thumb_cbz"):
+                    from core.archives import read_index
+                    raw = read_index(path, page)
+                    if kind == "cbz":
+                        img = QImage.fromData(raw)
+                        if not img.isNull():
+                            self.loaded.emit(path, page, img)
+                    else:
+                        import io as _io
+                        from PIL import Image as _P
+                        im = _P.open(_io.BytesIO(raw))
+                        im.thumbnail((200, 200))
+                        b = _io.BytesIO()
+                        im.convert("RGB").save(b, "PNG")
+                        img = QImage.fromData(b.getvalue())
+                        if not img.isNull():
+                            self.thumbed.emit(path, page, img)
+                elif kind == "img":
                     r = QImageReader(path)
                     r.setAutoTransform(True)
                     img = r.read()

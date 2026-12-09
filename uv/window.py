@@ -16,10 +16,11 @@ from uv.mixins.view import ViewMixin
 from uv.mixins.navigation import NavigationMixin
 from uv.mixins.strip import StripMixin
 from uv.mixins.updates import UpdatesMixin
+from uv.mixins.enhance import EnhanceMixin
 
 
-class UniversalViewer(QMainWindow, LibraryMixin, ViewMixin, NavigationMixin,
-                      StripMixin, UpdatesMixin):
+class UniversalViewer(QMainWindow, EnhanceMixin, LibraryMixin, ViewMixin,
+                      NavigationMixin, StripMixin, UpdatesMixin):
     def __init__(self, start_path=None):
         super().__init__()
         self.setWindowTitle("Universal Viewer")
@@ -305,6 +306,15 @@ class UniversalViewer(QMainWindow, LibraryMixin, ViewMixin, NavigationMixin,
         self.panel_action = act("☰ Панель", self.toggle_panel, "P", True)
         act("⛶", self.toggle_fullscreen, "F11")
         act("⟳ Обновления", lambda *a: self.check_updates(False), "U")
+        tb.addSeparator()
+        act("⇄ Разворот", self.toggle_spread, "D", True)
+        act("◐ Инверсия", self.toggle_invert, "I", True)
+        act("✂ Поля", self.toggle_autocrop, None, True)
+        act("★", self.bookmark_toggle, "B")
+        act("📚 Закладки", self.bookmarks_dialog)
+        act("# Страница", self.goto_dialog, "G")
+        act("🔎 В PDF", self.pdf_search_dialog, "Ctrl+Shift+F")
+        act("📑 Оглавление", self.toc_dialog)
 
     def _restore_panel(self):
         self.interval.setValue(int(self.settings.value("interval", 3)))

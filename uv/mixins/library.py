@@ -6,8 +6,9 @@ from PyQt6.QtGui import QPixmap, QImage, QImageReader, QDesktopServices
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from uv.config import IMG_EXTS
-from uv.utils import natkey, send_to_trash
+from uv.utils import natkey, send_to_trash, kind_full
 from uv.widgets import ExportDialog
+from core.archives import is_archive, count as cbz_count
 
 
 class LibraryMixin:
@@ -49,11 +50,19 @@ class LibraryMixin:
             ext = os.path.splitext(f)[1].lower()
             full = os.path.join(folder, f)
             is_img, is_pdf = ext in IMG_EXTS, ext == ".pdf"
-            if self.filter_mode == "img" and not is_img:
+            is_cbz = is_archive(full)
+            if self.filter_mode == "img" and not (is_img or is_cbz):
                 continue
             if self.filter_mode == "pdf" and not is_pdf:
                 continue
-            if is_img:
+            if is_cbz:
+                try:
+                    for p in range(cbz_count(full)):
+                        items.append({"type": "cbz", "path": full, "page": p,
+                                      "name": f"{f} [{p + 1}]"})
+                except Exception as e:
+                    print(f"CBZ error {f}: {e}")
+            elif is_img:
                 items.append({"type": "img", "path": full, "page": 0, "name": f})
             elif is_pdf:
                 try:
@@ -94,6 +103,12 @@ class LibraryMixin:
         if key in self.cache:
             self.cache.move_to_end(key)
             return QPixmap.fromImage(self.cache[key])
+        if item["type"] == "cbz":
+            from core.archives import read_index
+            data = read_index(item["path"], item["page"])
+            img = QImage.fromData(data)
+            self._store(key, img)
+            return QPixmap.fromImage(img)
         if item["type"] == "img":
             r = QImageReader(item["path"])
             r.setAutoTransform(True)
@@ -130,7 +145,7 @@ class LibraryMixin:
                 if it["type"] == "mem":
                     continue
                 if (it["path"], it["page"]) not in self.cache:
-                    tasks.append(("img" if it["type"] == "img" else "pdf", it["path"], it["page"]))
+                    tasks.append((kind_full(it), it["path"], it["page"]))
         if tasks:
             self.loader.submit(tasks)
 
