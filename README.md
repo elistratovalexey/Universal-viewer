@@ -1,35 +1,52 @@
 # Universal Viewer
 
-Кроссплатформенный просмотрщик изображений (JPG, PNG, BMP, GIF, WEBP) и PDF
-с листанием всех файлов в папке. Каждая страница PDF — отдельный слайд.
+Просмотрщик изображений (JPG, PNG, BMP, GIF, WEBP) и PDF с листанием всех файлов в папке.
+Каждая страница PDF — отдельный слайд.
 
-## Управление
+## Платформы
 
-- Стрелка вправо / Пробел — следующий файл или страница
-- Стрелка влево — предыдущий
-- O — выбрать папку
-- Esc — выход
+- Windows: установщик UniversalViewer-Setup-x.y.z.exe (обновляется поверх старой версии)
+- Ubuntu/Debian: пакет universal-viewer_x.y.z_amd64.deb
+- Android: UniversalViewer-x.y.z.apk (Kivy, PDF через системный PdfRenderer)
 
-## Запуск из исходников
+## Установка и обновление
 
-    python3 -m venv .venv
-    source .venv/bin/activate
-    pip install -r requirements.txt
-    python viewer.py /путь/к/папке
+Ubuntu:
 
-## Локальная сборка
+    sudo apt install ./universal-viewer_1.0.0_amd64.deb
 
-Linux / macOS:
+Повторная установка нового .deb обновляет программу поверх старой.
 
-    ./scripts/build.sh
+Windows: запустите новый Setup-файл — он обновит существующую установку.
 
-Windows:
+Android: установите новый APK поверх старого — система предложит «Обновить».
+При первом запуске дайте приложению «Доступ ко всем файлам».
 
-    scripts\build.bat
+## Android: ключ подписи (один раз!)
+
+1. Установите Java и создайте ключ:
+
+    sudo apt install -y openjdk-17-jdk-headless
+    ./scripts/make_android_keystore.sh
+
+2. В репозитории: Settings -> Secrets and variables -> Actions -> New repository secret:
+
+    ANDROID_KEYSTORE_BASE64     — строка base64, которую вывел скрипт
+    ANDROID_KEYSTORE_PASSWORD   — пароль хранилища, введённый при создании
+    ANDROID_KEY_PASSWORD        — пароль ключа (если нажали Enter — тот же пароль)
+
+3. СОХРАНИТЕ universal-viewer.keystore и пароли в надёжном месте.
+   Без этого ключа обновления Android-версии невозможны.
+   Файл ключа намеренно исключён из git (.gitignore).
 
 ## Релиз
 
-    ./scripts/release.sh 1.0.0
+    ./scripts/release.sh 1.1.0
 
-GitHub Actions соберёт viewer-windows.exe, viewer-linux, viewer-macos
-и прикрепит их к релизу.
+GitHub Actions соберёт установщик Windows, .deb и подписанный APK и прикрепит к релизу.
+versionCode Android вычисляется из версии: major*1000000 + minor*1000 + patch.
+
+## Управление
+
+Десктоп: стрелки/пробел — листание, O — папка, Esc — выход.
+Android: свайпы влево/вправо, кнопки «Назад/Вперёд», кнопка «Папка».

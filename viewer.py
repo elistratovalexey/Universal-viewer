@@ -11,18 +11,14 @@ class UniversalViewer(QMainWindow):
         super().__init__()
         self.setWindowTitle("Универсальный просмотрщик")
         self.resize(1000, 700)
-
         self.label = QLabel()
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidget(self.label)
         self.scroll_area.setWidgetResizable(True)
         self.setCentralWidget(self.scroll_area)
-
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
-
         self.items = []
         self.current_index = 0
         self.current_doc = None
@@ -37,7 +33,6 @@ class UniversalViewer(QMainWindow):
                     if item['path'].endswith(base):
                         self.current_index = i
                         break
-
         if not self.items:
             self.open_folder_dialog()
         else:
@@ -47,28 +42,19 @@ class UniversalViewer(QMainWindow):
         self.items = []
         self.current_doc = None
         img_exts = {'.jpg', '.jpeg', '.png', '.bmp', '.gif', '.webp'}
-
-        files = sorted(
-            f for f in os.listdir(folder_path)
-            if os.path.isfile(os.path.join(folder_path, f))
-        )
-
+        files = sorted(f for f in os.listdir(folder_path)
+                       if os.path.isfile(os.path.join(folder_path, f)))
         for f in files:
             ext = os.path.splitext(f)[1].lower()
-            full_path = os.path.join(folder_path, f)
-
+            full = os.path.join(folder_path, f)
             if ext in img_exts:
-                self.items.append({'type': 'img', 'path': full_path, 'page': 0, 'name': f})
+                self.items.append({'type': 'img', 'path': full, 'page': 0, 'name': f})
             elif ext == '.pdf':
                 try:
-                    doc = fitz.open(full_path)
-                    for page_num in range(len(doc)):
-                        self.items.append({
-                            'type': 'pdf',
-                            'path': full_path,
-                            'page': page_num,
-                            'name': f"{f} [стр. {page_num + 1}]"
-                        })
+                    doc = fitz.open(full)
+                    for p in range(len(doc)):
+                        self.items.append({'type': 'pdf', 'path': full, 'page': p,
+                                           'name': f"{f} [стр. {p + 1}]"})
                     doc.close()
                 except Exception as e:
                     print(f"Ошибка чтения PDF {f}: {e}")
@@ -76,35 +62,29 @@ class UniversalViewer(QMainWindow):
     def get_pixmap(self, item):
         if item['type'] == 'img':
             return QPixmap(item['path'])
-
         if not self.current_doc or self.current_doc.name != item['path']:
             if self.current_doc:
                 self.current_doc.close()
             self.current_doc = fitz.open(item['path'])
-
         page = self.current_doc[item['page']]
         pix = page.get_pixmap(dpi=150)
-        pixmap = QPixmap()
-        pixmap.loadFromData(pix.tobytes("png"))
-        return pixmap
+        pm = QPixmap()
+        pm.loadFromData(pix.tobytes("png"))
+        return pm
 
     def show_current(self):
         if not self.items:
             self.label.setText("Папка пуста или нет поддерживаемых файлов")
             return
-
         item = self.items[self.current_index]
-        pixmap = self.get_pixmap(item)
-        scaled = pixmap.scaled(
+        pm = self.get_pixmap(item).scaled(
             self.scroll_area.size(),
             Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation
-        )
-        self.label.setPixmap(scaled)
+            Qt.TransformationMode.SmoothTransformation)
+        self.label.setPixmap(pm)
         self.setWindowTitle(f"{item['name']} - Просмотрщик")
         self.status_bar.showMessage(
-            f"Файл {self.current_index + 1} из {len(self.items)} | {item['name']}"
-        )
+            f"Файл {self.current_index + 1} из {len(self.items)} | {item['name']}")
 
     def next_item(self):
         if self.current_index < len(self.items) - 1:
@@ -147,7 +127,7 @@ class UniversalViewer(QMainWindow):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
-    start_path = sys.argv[1] if len(sys.argv) > 1 else None
-    viewer = UniversalViewer(start_path)
-    viewer.show()
+    start = sys.argv[1] if len(sys.argv) > 1 else None
+    v = UniversalViewer(start)
+    v.show()
     sys.exit(app.exec())

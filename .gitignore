@@ -5,6 +5,12 @@ venv/
 build/
 dist/
 *.spec
+!android_app/buildozer.spec
+*.keystore
+*.b64
+android_app/.buildozer/
+android_app/bin/
+*.apk
 .vscode/
 .idea/
 .DS_Store
