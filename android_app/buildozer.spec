@@ -19,7 +19,7 @@ android.release_artifact = apk
 android.numeric_version = 1
 android.allow_backup = True
 android.accept_sdk_license = True
-p4a.branch = 2024.01.21
+p4a.branch = v2024.01.21
 
 [buildozer]
 log_level = 2
