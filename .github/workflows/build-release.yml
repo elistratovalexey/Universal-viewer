@@ -28,6 +28,10 @@ jobs:
           echo "VERSION=$V" >> "$GITHUB_ENV"
           echo "NUMVER=$NUM" >> "$GITHUB_ENV"
 
+      - name: Set app version
+        shell: bash
+        run: sed -i "s/^__version__ = .*/__version__ = \"${VERSION}\"/" viewer.py
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -68,6 +72,9 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.${GITHUB_RUN_NUMBER}"; fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
 
+      - name: Set app version
+        run: sed -i "s/^__version__ = .*/__version__ = \"${VERSION}\"/" viewer.py
+
       - name: Build .deb
         run: bash scripts/build_deb.sh "$VERSION"
 
@@ -106,7 +113,7 @@ jobs:
       - name: Check signing secrets
         run: |
           if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_PASS" ]; then
-            echo "::error::Нет секретов ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_PASSWORD. См. README, раздел Android."
+            echo "::error::Нет секретов ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_PASSWORD. См. README."
             exit 1
           fi
 
