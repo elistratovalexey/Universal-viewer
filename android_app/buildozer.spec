@@ -18,6 +18,7 @@ android.archs = arm64-v8a, armeabi-v7a
 android.release_artifact = apk
 android.numeric_version = 1
 android.allow_backup = True
+android.accept_sdk_license = True
 p4a.branch = master
 
 [buildozer]

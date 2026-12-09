@@ -122,11 +122,16 @@ jobs:
           sed -i "s/^__version__ = .*/__version__ = \"${VERSION}\"/" android_app/main.py
           sed -i "s/^android.numeric_version = .*/android.numeric_version = ${NUMVER}/" android_app/buildozer.spec
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          df -h
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y zip unzip autoconf automake libtool libtool-bin \
-            pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 \
+            pkg-config aidl zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 \
             cmake libffi-dev libssl-dev libltdl-dev
           python -m pip install --upgrade pip
           pip install buildozer cython==3.0.10
