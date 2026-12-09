@@ -1,4 +1,4 @@
-__version__ = "1.3.0"
+__version__ = "1.5.0"
 
 import io
 import json

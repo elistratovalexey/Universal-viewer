@@ -27,7 +27,7 @@ jobs:
 
       - name: Set app version
         shell: bash
-        run: sed -i "s/^__version__ = .*/__version__ = \"${VERSION}\"/" viewer.py
+        run: sed -i "s/^__version__ = .*/__version__ = \"${VERSION}\"/" uv/__init__.py
 
       - name: Install dependencies
         run: |
@@ -70,7 +70,7 @@ jobs:
           echo "VERSION=$V" >> "$GITHUB_ENV"
 
       - name: Set app version
-        run: sed -i "s/^__version__ = .*/__version__ = \"${VERSION}\"/" viewer.py
+        run: sed -i "s/^__version__ = .*/__version__ = \"${VERSION}\"/" uv/__init__.py
 
       - name: Build .deb
         run: bash scripts/build_deb.sh "$VERSION"
