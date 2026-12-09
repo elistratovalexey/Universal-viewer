@@ -6,7 +6,7 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,atlas
 version.regex = __version__ = ['"](.*)['"]
 version.filename = %(source.dir)s/main.py
-requirements = python3,kivy==2.3.1,pillow,pyjnius,android
+requirements = python3,kivy==2.3.0,pillow,pyjnius,android
 orientation = portrait
 fullscreen = 0
 android.permissions = INTERNET,READ_EXTERNAL_STORAGE,MANAGE_EXTERNAL_STORAGE
@@ -19,7 +19,7 @@ android.release_artifact = apk
 android.numeric_version = 1
 android.allow_backup = True
 android.accept_sdk_license = True
-p4a.branch = master
+p4a.branch = 2024.01.21
 
 [buildozer]
 log_level = 2
