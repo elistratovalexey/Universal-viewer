@@ -197,15 +197,55 @@ jobs:
       - name: Build signed release APK
         run: |
           set -o pipefail
+          # 1) убираем переменные раннера, указывающие на УДАЛЁННЫЙ NDK
+          unset ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
+          export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
+          export ANDROID_NDK_HOME="$SDK/ndk/$NDK_VER" ANDROID_NDK_ROOT="$SDK/ndk/$NDK_VER"
+          export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
+
           echo "$KS_B64" | base64 -d > "$PWD/universal-viewer.keystore"
+
+          # 2) проверка подписи за секунды, а не на 15-й минуте
+          keytool -list -keystore universal-viewer.keystore -storepass "$KS_PASS" \
+            -alias universal-viewer > /dev/null \
+            || { echo "::error::ANDROID_KEYSTORE_PASSWORD неверен или нет alias universal-viewer"; exit 1; }
+          keytool -importkeystore -noprompt \
+            -srckeystore universal-viewer.keystore -srcstorepass "$KS_PASS" \
+            -srckeypass "$KEY_PASS" -srcalias universal-viewer \
+            -destkeystore /tmp/verify.p12 -deststoretype PKCS12 \
+            -deststorepass verify123 -destkeypass verify123 > /dev/null \
+            || { echo "::error::ANDROID_KEY_PASSWORD неверен (приватный ключ не читается)"; exit 1; }
+          rm -f /tmp/verify.p12
+          echo "Подпись OK: keystore + alias + key password"
+
           export P4A_RELEASE_KEYSTORE="$PWD/universal-viewer.keystore"
           export P4A_RELEASE_KEYALIAS="universal-viewer"
           export P4A_RELEASE_KEYSTORE_PASSWD="$KS_PASS"
           export P4A_RELEASE_KEYALIAS_PASSWD="$KEY_PASS"
-          export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
+
           cd android_app
           rm -f .buildozer/state.db
-          buildozer -v android release 2>&1 | tee ../buildozer.log
+          rc=0
+          buildozer -v android release 2>&1 | tee ../buildozer.log || rc=$?
+
+          # 3) если упало — добираем НАСТОЯЩУЮ ошибку Gradle
+          if [ "$rc" != "0" ]; then
+            DIST=$(find .buildozer -type d -path '*dists/universalviewer' | head -n1)
+            echo "=== DIST: $DIST ===" | tee -a ../buildozer.log
+            if [ -n "$DIST" ]; then
+              echo "--- local.properties ---" | tee -a ../buildozer.log
+              cat "$DIST/local.properties" 2>/dev/null | tee -a ../buildozer.log || true
+              echo "--- версии AGP / Gradle / SDK ---" | tee -a ../buildozer.log
+              grep -nE "tools.build:gradle|distributionUrl|compileSdk|buildTools|ndkVersion|targetSdk" \
+                "$DIST/build.gradle" "$DIST/gradle/wrapper/gradle-wrapper.properties" 2>/dev/null \
+                | tee -a ../buildozer.log || true
+              echo "--- повторный gradlew с --stacktrace ---" | tee -a ../buildozer.log
+              ( cd "$DIST" && ./gradlew assembleRelease --stacktrace --no-daemon 2>&1 | tail -n 250 ) \
+                | tee -a ../buildozer.log || true
+            fi
+            exit 1
+          fi
+
           mkdir -p ../dist
           shopt -s nullglob
           APKS=(bin/*-release.apk)
@@ -216,17 +256,17 @@ jobs:
           fi
           cp "${APKS[0]}" "../dist/UniversalViewer-${VERSION}.apk"
           ls -lh ../dist/
-
       - name: Put error tail into run Summary (readable without downloading logs)
         if: failure()
         run: |
           {
-            echo "## ❌ Android build failed — последние 250 строк"
+            echo "## ❌ Android build failed — суть ошибки"
             echo '```'
-            tail -n 250 buildozer.log 2>/dev/null || echo "buildozer.log не создан"
+            grep -E -A12 "FAILURE:|What went wrong|Execution failed for task|Caused by:|A problem occurred|error:" buildozer.log 2>/dev/null | tail -n 160 || true
+            echo "--- последние 60 строк ---"
+            tail -n 60 buildozer.log 2>/dev/null || echo "buildozer.log не создан"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
