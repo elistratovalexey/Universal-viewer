@@ -186,9 +186,11 @@ jobs:
           test -x "$SDK/build-tools/$BT_VER/aidl"       || { echo "::error::нет aidl в build-tools/$BT_VER"; exit 1; }
           test -d "$SDK/platforms/android-$API"         || { echo "::error::нет platforms/android-$API"; exit 1; }
           test -d "$SDK/ndk/$NDK_VER/toolchains"        || { echo "::error::нет NDK $NDK_VER"; exit 1; }
-          "$SDK/build-tools/$BT_VER/aidl" > /dev/null 2>&1; rc=$?
+          rc=0
+          "$SDK/build-tools/$BT_VER/aidl" > /dev/null 2>&1 || rc=$?
           echo "aidl exit code = $rc (buildozer ожидает 1)"
-          grep -E "^(android\.(sdk_path|ndk_path|skip_update|api|minapi|ndk|ndk_api|archs)|requirements|p4a\.branch)" android_app/buildozer.spec
+          if [ "$rc" != "1" ]; then echo "::error::aidl вернул $rc, ожидался 1"; exit 1; fi
+          grep -E "^(android\.(sdk_path|ndk_path|skip_update|api|minapi|ndk|ndk_api|archs)|requirements|p4a\.branch)" android_app/buildozer.spec || true
           java -version 2>&1 | head -n 1
           cython --version
 
@@ -205,7 +207,14 @@ jobs:
           rm -f .buildozer/state.db
           buildozer -v android release 2>&1 | tee ../buildozer.log
           mkdir -p ../dist
-          cp "$(ls -t bin/*.apk | head -n1)" "../dist/UniversalViewer-${VERSION}.apk"
+          shopt -s nullglob
+          APKS=(bin/*-release.apk)
+          if [ ${#APKS[@]} -ne 1 ]; then
+            echo "::error::ожидался ровно один release APK, найдено ${#APKS[@]}"
+            ls -l bin || true
+            exit 1
+          fi
+          cp "${APKS[0]}" "../dist/UniversalViewer-${VERSION}.apk"
           ls -lh ../dist/
 
       - name: Put error tail into run Summary (readable without downloading logs)
