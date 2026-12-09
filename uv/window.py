@@ -315,6 +315,8 @@ class UniversalViewer(QMainWindow, EnhanceMixin, LibraryMixin, ViewMixin,
         act("# Страница", self.goto_dialog, "G")
         act("🔎 В PDF", self.pdf_search_dialog, "Ctrl+Shift+F")
         act("📑 Оглавление", self.toc_dialog)
+        act("⇇ Манга RTL", self.toggle_rtl, "M", True)
+        act("📦 Экспорт страниц", self.batch_export)
 
     def _restore_panel(self):
         self.interval.setValue(int(self.settings.value("interval", 3)))

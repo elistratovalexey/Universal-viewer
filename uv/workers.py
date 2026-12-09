@@ -97,9 +97,8 @@ class Loader(QThread):
                         if not img.isNull():
                             self.thumbed.emit(path, page, img)
                 elif kind == "img":
-                    r = QImageReader(path)
-                    r.setAutoTransform(True)
-                    img = r.read()
+                    from uv.imageload import load as _load
+                    img = _load(path, page)
                     if not img.isNull():
                         self.loaded.emit(path, page, img)
                 elif kind == "pdf":

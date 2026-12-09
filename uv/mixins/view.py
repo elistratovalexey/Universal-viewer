@@ -106,7 +106,10 @@ class ViewMixin:
             Qt.CursorShape.OpenHandCursor if self.zoom is not None else Qt.CursorShape.ArrowCursor)
         it = self.items[self.idx]
         self.setWindowTitle(f"{it['name']} — Universal Viewer")
-        self.statusBar().showMessage(f"{self.idx + 1} / {len(self.items)}    {it['name']}")
+        doc = [x for x in self.items if x["path"] == it["path"]]
+        pct = int((it["page"] + 1) * 100 / max(1, len(doc))) if len(doc) > 1 else 100
+        self.statusBar().showMessage(
+            f"{self.idx + 1} / {len(self.items)}    {it['name']}    ·    прочитано {pct}%")
         self.status_info.setText(f"{ztext}  ·  {pm.width()}×{pm.height()} px ")
         self.info_name.setText(it["name"])
         try:

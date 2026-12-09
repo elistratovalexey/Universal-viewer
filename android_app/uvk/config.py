@@ -5,7 +5,8 @@ API_URL = "https://api.github.com/repos/{}/releases/latest".format(GITHUB_REPO)
 TAGS_URL = "https://api.github.com/repos/{}/tags".format(GITHUB_REPO)
 RELEASES_URL = "https://github.com/{}/releases".format(GITHUB_REPO)
 
-IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp"}
+IMG_EXTS = {".jpg", ".jpeg", ".jfif", ".jpe", ".png", ".bmp", ".gif", ".webp",
+            ".tif", ".tiff", ".ico", ".tga", ".psd", ".ppm", ".avif", ".heic", ".heif"}
 SORTS = ["Имя", "Дата", "Размер"]
 
 BG = (0.070, 0.075, 0.098, 1)

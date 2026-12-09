@@ -8,7 +8,15 @@ from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from uv.config import IMG_EXTS
 from uv.utils import natkey, send_to_trash, kind_full
 from uv.widgets import ExportDialog
-from core.archives import is_archive, count as cbz_count
+try:
+    from core.archives import is_archive, count as cbz_count
+except Exception:
+    def is_archive(p):
+        return False
+
+    def cbz_count(p):
+        return 0
+from uv.imageload import load as load_qimage, page_count
 
 
 class LibraryMixin:
@@ -63,7 +71,13 @@ class LibraryMixin:
                 except Exception as e:
                     print(f"CBZ error {f}: {e}")
             elif is_img:
-                items.append({"type": "img", "path": full, "page": 0, "name": f})
+                n = page_count(full)
+                if n > 1:
+                    for p in range(n):
+                        items.append({"type": "img", "path": full, "page": p,
+                                      "name": f"{f} [{p + 1}]"})
+                else:
+                    items.append({"type": "img", "path": full, "page": 0, "name": f})
             elif is_pdf:
                 try:
                     doc = fitz.open(full)
@@ -74,7 +88,12 @@ class LibraryMixin:
                 except Exception as e:
                     print(f"PDF error {f}: {e}")
         if not items:
-            QMessageBox.information(self, "Пусто", "В папке нет подходящих файлов.")
+            mode = {"all": "Все файлы", "img": "Изображения", "pdf": "PDF"}.get(self.filter_mode, "?")
+            QMessageBox.information(
+                self, "Пусто",
+                "В папке нет подходящих файлов.\n\n"
+                f"Активный фильтр: «{mode}».\n"
+                "Если в папке есть PDF или картинки — переключите фильтр на «Все файлы».")
             self.items = []
             self.stack.setCurrentIndex(0)
             return
@@ -110,11 +129,10 @@ class LibraryMixin:
             self._store(key, img)
             return QPixmap.fromImage(img)
         if item["type"] == "img":
-            r = QImageReader(item["path"])
-            r.setAutoTransform(True)
-            img = r.read()
+            img = load_qimage(item["path"], item.get("page", 0))
             if img.isNull():
-                return QPixmap(item["path"])
+                self.statusBar().showMessage("Не удалось прочитать: " + item["name"], 8000)
+                return QPixmap()
         else:
             if not self.current_doc or self.current_doc.name != item["path"]:
                 if self.current_doc:

@@ -3,11 +3,18 @@ import os
 from PyQt6.QtCore import Qt, QBuffer, QIODevice, QStandardPaths
 from PyQt6.QtGui import QPixmap, QPainter, QColor
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLineEdit, QListWidget,
-                             QPushButton, QInputDialog, QMessageBox, QLabel)
+                             QPushButton, QInputDialog, QMessageBox, QLabel, QApplication)
 
 from core.bookmarks import Bookmarks
 from core.diskcache import DiskCache
-from core import transforms, pdfdoc
+try:
+    from core import transforms
+except Exception:
+    transforms = None
+try:
+    from core import pdfdoc
+except Exception:
+    pdfdoc = None
 
 
 def _app_dir():
@@ -51,7 +58,12 @@ class EnhanceMixin:
         pm = self._image_for(item)
         if self._flag("spread_on") and item["type"] in ("pdf", "cbz"):
             nxt = self.idx + 1
-            if nxt < len(self.items) and self.items[nxt]["path"] == item["path"]:
+            wide = pm.width() > pm.height() * 1.2
+            nxt_ok = nxt < len(self.items) and self.items[nxt]["path"] == item["path"]
+            if nxt_ok:
+                peek = self._image_for(self.items[nxt])
+                wide = wide or peek.width() > peek.height() * 1.2
+            if nxt_ok and not wide:
                 b = self._image_for(self.items[nxt])
                 h = max(pm.height(), b.height())
                 a1 = pm.scaledToHeight(h, Qt.TransformationMode.SmoothTransformation)
@@ -59,8 +71,12 @@ class EnhanceMixin:
                 canvas = QPixmap(a1.width() + b1.width() + 10, h)
                 canvas.fill(QColor(18, 19, 25))
                 p = QPainter(canvas)
-                p.drawPixmap(0, 0, a1)
-                p.drawPixmap(a1.width() + 10, 0, b1)
+                if self._flag("rtl_on"):
+                    p.drawPixmap(0, 0, b1)
+                    p.drawPixmap(b1.width() + 10, 0, a1)
+                else:
+                    p.drawPixmap(0, 0, a1)
+                    p.drawPixmap(a1.width() + 10, 0, b1)
                 p.end()
                 pm = canvas
         return pm
@@ -70,7 +86,7 @@ class EnhanceMixin:
             img = pm.toImage()
             img.invertPixels()
             pm = QPixmap.fromImage(img)
-        if self._flag("autocrop_on"):
+        if self._flag("autocrop_on") and transforms is not None:
             buf = QBuffer()
             buf.open(QIODevice.OpenModeFlag.WriteOnly)
             pm.save(buf, "PNG")
@@ -86,19 +102,61 @@ class EnhanceMixin:
         return pm
 
     # --- шаг на разворот ---
+    def toggle_rtl(self, checked=None):
+        self.rtl_on = not self._flag("rtl_on") if checked is None else bool(checked)
+        self.show_current()
+
+    def _fwd(self, *a):
+        super().prev_item(*a) if self._flag("rtl_on") else super().next_item(*a)
+
+    def _back(self, *a):
+        super().next_item(*a) if self._flag("rtl_on") else super().prev_item(*a)
+
     def next_item(self, *a):
-        super().next_item(*a)
+        self._fwd(*a)
         if self._flag("spread_on") and self.items:
             it = self.items[self.idx]
             if it["type"] in ("pdf", "cbz") and it["page"] % 2 == 1:
-                super().next_item(*a)
+                self._fwd(*a)
 
     def prev_item(self, *a):
-        super().prev_item(*a)
+        self._back(*a)
         if self._flag("spread_on") and self.items:
             it = self.items[self.idx]
             if it["type"] in ("pdf", "cbz") and it["page"] % 2 == 1:
-                super().prev_item(*a)
+                self._back(*a)
+
+    def batch_export(self, *a):
+        """Пакетный экспорт всех страниц текущего документа (как в XnView)."""
+        from PyQt6.QtWidgets import QFileDialog, QProgressDialog
+        if not self.items:
+            return
+        it = self.items[self.idx]
+        pages = [i for i, x in enumerate(self.items) if x["path"] == it["path"]]
+        if len(pages) < 2:
+            QMessageBox.information(self, "Экспорт", "У текущего файла одна страница.")
+            return
+        out = QFileDialog.getExistingDirectory(self, "Папка для экспорта страниц")
+        if not out:
+            return
+        stem = os.path.splitext(os.path.basename(it["path"]))[0]
+        dlg = QProgressDialog("Экспорт страниц…", "Отмена", 0, len(pages), self)
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        done = 0
+        for n, i in enumerate(pages, 1):
+            if dlg.wasCanceled():
+                break
+            dlg.setValue(n - 1)
+            QApplication.processEvents()
+            try:
+                pm = self._image_for(self.items[i])
+                if not pm.isNull():
+                    pm.save(os.path.join(out, "{}_{:04d}.png".format(stem, n)), "PNG")
+                    done += 1
+            except Exception:
+                pass
+        dlg.setValue(len(pages))
+        self.statusBar().showMessage("Экспортировано страниц: {} → {}".format(done, out), 8000)
 
     # --- закладки ---
     def bookmark_toggle(self, *a):
@@ -182,7 +240,7 @@ class EnhanceMixin:
             if len(q) < 2:
                 return
             try:
-                hits.extend(pdfdoc.search(it["path"], q))
+                hits.extend(pdfdoc.search(it["path"], q) if pdfdoc else [])
             except Exception as e:
                 info.setText("Ошибка: {}".format(e))
                 return
@@ -216,7 +274,7 @@ class EnhanceMixin:
         if it["type"] != "pdf":
             return
         try:
-            entries = pdfdoc.toc(it["path"])
+            entries = pdfdoc.toc(it["path"]) if pdfdoc else []
         except Exception:
             entries = []
         if not entries:
