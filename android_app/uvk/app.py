@@ -266,7 +266,7 @@ class ViewerApp(App):
         for i, it in enumerate(self.items):
             b = Button(text=str(i + 1), size_hint=(None, 1), width=dp(88),
                        background_normal="", background_down="",
-                       background_color=SURFACE, color=MUTED, font_size=dp(11),
+                       background_color=(1, 1, 1, 1), color=MUTED, font_size=dp(11),
                        border=(0, 0, 0, 0))
             b.bind(on_release=lambda _b, g=i: self.goto_index(g))
             v.strip.add_widget(b)
@@ -309,7 +309,7 @@ class ViewerApp(App):
 
     def highlight_strip(self):
         for i, b in self.thumb_buttons.items():
-            b.background_color = ACCENT if i == self.idx else SURFACE
+            b.background_color = (0.55, 0.82, 1.0, 1) if i == self.idx else (1, 1, 1, 1)
         b = self.thumb_buttons.get(self.idx)
         if b and self.view.strip.width > 0:
             frac = max(0.0, min(1.0, (b.x - self.view.strip.x) / max(1, self.view.strip.width)))
@@ -324,7 +324,11 @@ class ViewerApp(App):
         if it["type"] == "cbz":
             return cbz_bytes(it["path"], it["page"], mw, self.rotation)
         if it["type"] == "img":
-            return image_bytes(it["path"], mw, self.rotation, it.get("page", 0))
+            try:
+                return image_bytes(it["path"], mw, self.rotation,
+                                   page=it.get("page", 0))
+            except TypeError:
+                return image_bytes(it["path"], mw, self.rotation)
         data, ext = self.pdf.page_bytes(it["path"], it["page"], mw), "png"
         if self.rotation:
             data, ext = rotate_bytes(data, "png", self.rotation)
@@ -357,6 +361,7 @@ class ViewerApp(App):
                 self.cache.put(key, tex)
             except Exception as e:
                 v.title.text = "Ошибка: {}".format(e)
+                v.counter.text = "{} / {}".format(self.idx + 1, len(self.items))
                 return
         v.image.texture = tex
         v.image.source = ""

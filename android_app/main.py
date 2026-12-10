@@ -1,4 +1,4 @@
-__version__ = "1.10.2"
+__version__ = "1.10.3"
 
 from uvk import config
 config.APP_VERSION = __version__

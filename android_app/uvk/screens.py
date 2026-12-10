@@ -87,18 +87,28 @@ class ViewScreen(Screen):
 
         root = BoxLayout(orientation="vertical")
 
-        self.bar_top = BoxLayout(size_hint_y=None, height=dp(48), padding=dp(5), spacing=dp(5))
-        for text, cb, w in (("Папка", app.open_folder, 80),
-                            ("Поиск", app.search_dialog, 74),
-                            ("Настр", app.settings_dialog, 70),
-                            ("Режим", app.enhance_dialog, 74),
+        self.bar_top = BoxLayout(orientation="vertical", size_hint_y=None,
+                                 height=dp(80), padding=dp(4), spacing=dp(2))
+        nav = ScrollView(size_hint_y=None, height=dp(46), do_scroll_y=False)
+        btns = BoxLayout(orientation="horizontal", size_hint_x=None,
+                         spacing=dp(4), padding=(dp(2), 0))
+        btns.bind(minimum_width=btns.setter("width"))
+        for text, cb, w in (("Папка", app.open_folder, 76),
+                            ("Поиск", app.search_dialog, 76),
+                            ("Настр", app.settings_dialog, 74),
+                            ("Режим", app.enhance_dialog, 76),
                             ("?", app.help_dialog, 40),
-                            ("Обн", app.check_updates_manual, 60)):
-            b = styled(Button(text=text, size_hint_x=None, width=dp(w)), color=SURFACE, size=12)
+                            ("Обн", app.check_updates_manual, 62)):
+            b = styled(Button(text=text, size_hint_x=None, width=dp(w)),
+                       color=SURFACE, size=12)
             b.bind(on_release=lambda _b, c=cb: c())
-            self.bar_top.add_widget(b)
-        self.title = Label(text="", color=TEXT, font_size=dp(12),
-                           shorten=True, shorten_from="right")
+            btns.add_widget(b)
+        nav.add_widget(btns)
+        self.bar_top.add_widget(nav)
+        self.title = Label(text="", color=CYAN, font_size=dp(12),
+                           size_hint_y=None, height=dp(28),
+                           shorten=True, shorten_from="right", halign="left")
+        self.title.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
         self.bar_top.add_widget(self.title)
 
         self.stage = FloatLayout()
@@ -134,7 +144,7 @@ class ViewScreen(Screen):
         bz.bind(on_release=lambda *a: app.toggle_zoom())
         bi = styled(Button(text="Инфо", size_hint_x=None, width=dp(70)), color=SURFACE)
         bi.bind(on_release=lambda *a: app.info_dialog())
-        self.counter = Label(text="0 / 0", color=CYAN, size_hint_x=None, width=dp(92))
+        self.counter = Label(text="0 / 0", color=CYAN, size_hint_x=None, width=dp(76), font_size=dp(13))
         self.bar_bottom.add_widget(bp)
         self.bar_bottom.add_widget(self.counter)
         self.bar_bottom.add_widget(bn)
@@ -152,7 +162,7 @@ class ViewScreen(Screen):
 
     def set_chrome(self, visible):
         self.chrome = visible
-        self.bar_top.height = dp(48) if visible else 0
+        self.bar_top.height = dp(80) if visible else 0
         self.bar_top.opacity = 1 if visible else 0
         self.bar_top.disabled = not visible
         self.bar_bottom.height = dp(54) if visible else 0
