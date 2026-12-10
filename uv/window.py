@@ -19,10 +19,12 @@ from uv.mixins.updates import UpdatesMixin
 from uv.mixins.enhance import EnhanceMixin
 from uv.mixins.inspect import InspectMixin
 from uv.mixins.organize import OrganizeMixin
+from uv.mixins.quality import QualityMixin
 
 
 class UniversalViewer(QMainWindow, EnhanceMixin, InspectMixin, OrganizeMixin,
-                      LibraryMixin, ViewMixin, NavigationMixin, StripMixin, UpdatesMixin):
+                      QualityMixin, LibraryMixin, ViewMixin, NavigationMixin,
+                      StripMixin, UpdatesMixin):
     def __init__(self, start_path=None):
         super().__init__()
         self.setWindowTitle("Universal Viewer")
@@ -307,6 +309,8 @@ class UniversalViewer(QMainWindow, EnhanceMixin, InspectMixin, OrganizeMixin,
         act("🔍 Поиск", self.toggle_search, "Ctrl+F")
         self.panel_action = act("☰ Панель", self.toggle_panel, "P", True)
         act("⛶", self.toggle_fullscreen, "F11")
+        act("✨ HQ", self.toggle_hq, "H", True)
+        act("⌨ Клавиши", self.help_dialog, "F1")
         act("⟳ Обновления", lambda *a: self.check_updates(False), "U")
         tb.addSeparator()
         act("⇄ Разворот", self.toggle_spread, "D", True)

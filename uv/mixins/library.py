@@ -120,6 +120,8 @@ class LibraryMixin:
     def _image_for(self, item):
         if item["type"] == "mem":
             return item["pix"]
+        if getattr(self, "hq_on", False):
+            return self._render_hq(item)
         key = (item["path"], item["page"])
         if key in self.cache:
             self.cache.move_to_end(key)
