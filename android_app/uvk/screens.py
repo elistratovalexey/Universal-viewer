@@ -87,7 +87,7 @@ class ViewScreen(Screen):
 
         root = BoxLayout(orientation="vertical")
 
-        self.top = BoxLayout(size_hint_y=None, height=dp(48), padding=dp(5), spacing=dp(5))
+        self.bar_top = BoxLayout(size_hint_y=None, height=dp(48), padding=dp(5), spacing=dp(5))
         for text, cb, w in (("Папка", app.open_folder, 80),
                             ("Поиск", app.search_dialog, 74),
                             ("Настр", app.settings_dialog, 70),
@@ -96,10 +96,10 @@ class ViewScreen(Screen):
                             ("Обн", app.check_updates_manual, 60)):
             b = styled(Button(text=text, size_hint_x=None, width=dp(w)), color=SURFACE, size=12)
             b.bind(on_release=lambda _b, c=cb: c())
-            self.top.add_widget(b)
+            self.bar_top.add_widget(b)
         self.title = Label(text="", color=TEXT, font_size=dp(12),
                            shorten=True, shorten_from="right")
-        self.top.add_widget(self.title)
+        self.bar_top.add_widget(self.title)
 
         self.stage = FloatLayout()
 
@@ -125,7 +125,7 @@ class ViewScreen(Screen):
         self.strip.bind(minimum_width=self.strip.setter("width"))
         safe_add(self.strip_scroll, self.strip)
 
-        self.bottom = BoxLayout(size_hint_y=None, height=dp(54), padding=dp(5), spacing=dp(5))
+        self.bar_bottom = BoxLayout(size_hint_y=None, height=dp(54), padding=dp(5), spacing=dp(5))
         bp = styled(Button(text="Назад"), color=SURFACE)
         bp.bind(on_release=lambda *a: app.prev_item())
         bn = styled(Button(text="Вперёд"), color=ACCENT)
@@ -135,16 +135,16 @@ class ViewScreen(Screen):
         bi = styled(Button(text="Инфо", size_hint_x=None, width=dp(70)), color=SURFACE)
         bi.bind(on_release=lambda *a: app.info_dialog())
         self.counter = Label(text="0 / 0", color=CYAN, size_hint_x=None, width=dp(92))
-        self.bottom.add_widget(bp)
-        self.bottom.add_widget(self.counter)
-        self.bottom.add_widget(bn)
-        self.bottom.add_widget(bz)
-        self.bottom.add_widget(bi)
+        self.bar_bottom.add_widget(bp)
+        self.bar_bottom.add_widget(self.counter)
+        self.bar_bottom.add_widget(bn)
+        self.bar_bottom.add_widget(bz)
+        self.bar_bottom.add_widget(bi)
 
-        root.add_widget(self.top)
+        root.add_widget(self.bar_top)
         root.add_widget(self.stage)
         root.add_widget(self.strip_scroll)
-        root.add_widget(self.bottom)
+        root.add_widget(self.bar_bottom)
         self.add_widget(root)
 
         self.scroll.bind(size=lambda *a: app.sync_image_size())
@@ -152,12 +152,12 @@ class ViewScreen(Screen):
 
     def set_chrome(self, visible):
         self.chrome = visible
-        self.top.height = dp(48) if visible else 0
-        self.top.opacity = 1 if visible else 0
-        self.top.disabled = not visible
-        self.bottom.height = dp(54) if visible else 0
-        self.bottom.opacity = 1 if visible else 0
-        self.bottom.disabled = not visible
+        self.bar_top.height = dp(48) if visible else 0
+        self.bar_top.opacity = 1 if visible else 0
+        self.bar_top.disabled = not visible
+        self.bar_bottom.height = dp(54) if visible else 0
+        self.bar_bottom.opacity = 1 if visible else 0
+        self.bar_bottom.disabled = not visible
         h = dp(96) if (visible and self.app.prefs_strip()) else 0
         self.strip_scroll.height = h
         self.strip_scroll.opacity = 1 if h else 0
