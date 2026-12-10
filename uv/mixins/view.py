@@ -122,6 +122,7 @@ class ViewMixin:
             meta += f" · страница {it['page'] + 1} из {total}"
         self.info_meta.setText(meta)
         self._arrows_toggled()
+        self._after_view()
 
     def _clamp(self, z):
         return max(0.05, min(12.0, z))

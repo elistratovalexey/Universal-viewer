@@ -127,3 +127,36 @@ def check_legacy_permission():
         request_permissions([Permission.READ_EXTERNAL_STORAGE])
         return False
     return True
+
+
+@ui_thread
+def set_brightness(v):
+    if platform != "android":
+        return
+    try:
+        from jnius import autoclass
+        a = autoclass("org.kivy.android.PythonActivity").mActivity
+        w = a.getWindow()
+        lp = w.getAttributes()
+        lp.screenBrightness = float(max(0.02, min(1.0, v)))
+        w.setAttributes(lp)
+    except Exception:
+        pass
+
+
+@ui_thread
+def vibrate(ms=12):
+    if platform != "android":
+        return
+    try:
+        from jnius import autoclass, cast
+        a = autoclass("org.kivy.android.PythonActivity").mActivity
+        c = autoclass("android.content.Context")
+        vib = cast("android.os.Vibrator", a.getSystemService(c.VIBRATOR_SERVICE))
+        if autoclass("android.os.Build$VERSION").SDK_INT >= 26:
+            ve = autoclass("android.os.VibrationEffect")
+            vib.vibrate(ve.createOneShot(int(ms), ve.DEFAULT_AMPLITUDE))
+        else:
+            vib.vibrate(int(ms))
+    except Exception:
+        pass

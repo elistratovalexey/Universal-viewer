@@ -1,9 +1,9 @@
 import io
+import json
 import os
 import threading
 import urllib.error
 import urllib.request
-import json
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -15,40 +15,58 @@ from kivy.uix.button import Button
 from kivy.uix.filechooser import FileChooserListView
 from kivy.uix.label import Label
 from kivy.uix.popup import Popup
+from kivy.uix.screenmanager import Screen, ScreenManager, FadeTransition
 from kivy.uix.scrollview import ScrollView
-from kivy.uix.screenmanager import ScreenManager, FadeTransition
 from kivy.uix.spinner import Spinner
 from kivy.uix.textinput import TextInput
 from kivy.utils import platform
 
+try:
+    from jnius import autoclass
+except Exception:
+    autoclass = None
+
 from uvk import config
-from uvk.config import (BG, SURFACE, ACCENT, CYAN, TEXT, MUTED, ZOOM_MAX,
-                        FULL_MAX_W, THUMB_W, STRIP_MAX, SORTS,
-                        API_URL, TAGS_URL, RELEASES_URL)
-from uvk.helpers import (styled, human, vtuple, keep_screen, immersive,
-                         copy_text, open_url, has_all_files, request_all_files,
-                         check_legacy_permission)
-from uvk.media import scan, image_bytes, thumb_bytes, rotate_bytes, TextureCache
+from uvk.config import (BG, SURFACE, ACCENT, CYAN, TEXT, MUTED, ZOOM_MAX, FULL_MAX_W,
+                        HQ_MAX_W, THUMB_W, STRIP_MAX, SORTS, API_URL, TAGS_URL,
+                        RELEASES_URL, GALLERY_REQ)
+from uvk.helpers import (styled, human, vtuple, keep_screen, immersive, copy_text,
+                         open_url, has_all_files, request_all_files,
+                         check_legacy_permission, set_brightness, vibrate)
+from uvk.media import (scan, image_bytes, thumb_bytes, rotate_bytes, TextureCache,
+                       cbz_bytes, exif_summary)
 from uvk.pdf import AndroidPdf, DesktopPdf
 from uvk.screens import StartScreen, ViewScreen
 from uvk.store import Store
+from uvk.enhance import Enhance
+try:
+    from core.transforms import spread as spread_bytes
+except Exception:
+    spread_bytes = None
 
 
 class ViewerApp(App):
     title = "Universal Viewer"
 
+    # ---------------- жизненный цикл ----------------
     def build(self):
+        try:
+            return self._build_impl()
+        except Exception as e:
+            return self._crash_screen(e)
+
+    def _build_impl(self):
         Window.clearcolor = BG
         self.store = Store(self.user_data_dir)
         self.pdf = AndroidPdf() if platform == "android" else DesktopPdf()
         self.cache = TextureCache()
         self.items, self.idx, self.folder = [], 0, None
-        self.scale = 1.0
-        self.rotation = 0
+        self.scale, self.rotation = 1.0, 0
         self.popup = None
         self.slide_event = None
-        self.thumb_queue = []
-        self.thumb_buttons = {}
+        self.thumb_queue, self.thumb_buttons = [], {}
+        self.brightness = 0.6
+        self.enh = Enhance(self)
         self.sm = ScreenManager(transition=FadeTransition(duration=0.15))
         self.start = StartScreen(self, name="start")
         self.view = ViewScreen(self, name="view")
@@ -58,16 +76,32 @@ class ViewerApp(App):
         return self.sm
 
     def on_start(self):
+        try:
+            self._on_start_impl()
+        except Exception as e:
+            self._show_crash(e)
+
+    def _on_start_impl(self):
         self.start.refresh()
         self.sm.current = "start"
         Clock.schedule_interval(self._thumb_tick, 0.05)
         Clock.schedule_once(lambda dt: self.check_updates(silent=True), 2.5)
 
+    def on_resume(self):
+        try:
+            if platform == "android" and has_all_files():
+                last = (self.store.recent() or [None])[0]
+                if last and self.sm.current == "start":
+                    self.load_folder(last)
+            self.start.refresh()
+        except Exception:
+            pass
+
     def on_stop(self):
         self.pdf.close()
         keep_screen(False)
 
-    # ---------- настройки ----------
+    # ---------------- настройки ----------------
     def prefs_strip(self):
         return self.store.get("strip", True)
 
@@ -77,24 +111,36 @@ class ViewerApp(App):
     def prefs_interval(self):
         return int(self.store.get("interval", 3))
 
-    # ---------- доступ ----------
+    def set_brightness(self, v):
+        self.brightness = max(0.02, min(1.0, float(v)))
+        set_brightness(self.brightness)
+
+    # ---------------- доступ ----------------
     def ensure_permission(self):
         if platform != "android":
             return True
         if has_all_files():
             return True
-        from jnius import autoclass
-        if autoclass("android.os.Build$VERSION").SDK_INT >= 30:
+        if autoclass and autoclass("android.os.Build$VERSION").SDK_INT >= 30:
             request_all_files()
-            self.message("Включите «Доступ ко всем файлам», вернитесь назад и нажмите «Папка» снова.")
+            self.message("Включите «Доступ ко всем файлам», вернитесь назад — папка откроется сама.")
             return False
         return check_legacy_permission()
 
-    # ---------- папки ----------
+    def request_files(self, *a):
+        if platform != "android":
+            return
+        if autoclass and autoclass("android.os.Build$VERSION").SDK_INT >= 30:
+            request_all_files()
+            self.message("Включите тумблер «Доступ ко всем файлам» и вернитесь назад.")
+        else:
+            check_legacy_permission()
+
+    # ---------------- папки ----------------
     def open_folder(self, *a):
         if not self.ensure_permission():
             return
-        start = self.folder or (self.store.recent()[:1] or ["/storage/emulated/0"])[0]
+        start = self.folder or (self.store.recent() or ["/storage/emulated/0"])[0]
         if not os.path.isdir(start):
             start = os.path.expanduser("~")
         box = BoxLayout(orientation="vertical", padding=dp(8), spacing=dp(8))
@@ -104,10 +150,8 @@ class ViewerApp(App):
         row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
         ok = styled(Button(text="Открыть"))
         cancel = styled(Button(text="Отмена"), color=SURFACE)
-        row.add_widget(cancel)
-        row.add_widget(ok)
-        box.add_widget(chooser)
-        box.add_widget(row)
+        row.add_widget(cancel); row.add_widget(ok)
+        box.add_widget(chooser); box.add_widget(row)
         self.popup = Popup(title="Папка", content=box, size_hint=(0.96, 0.9),
                            separator_color=CYAN, background_color=SURFACE)
         cancel.bind(on_release=self.popup.dismiss)
@@ -124,7 +168,7 @@ class ViewerApp(App):
         if self.ensure_permission():
             self.load_folder(path)
 
-    def load_folder(self, folder):
+    def load_folder(self, folder, select=None):
         self.stop_slideshow()
         self.pdf.close()
         self.cache.clear()
@@ -132,12 +176,10 @@ class ViewerApp(App):
         items = scan(folder, self.pdf, self.prefs_sort())
         self.pdf.close()
         if not items:
-            self.message("В папке нет изображений или PDF.")
+            self.message("В папке нет изображений, PDF или CBZ.")
             return
-        self.folder = folder
-        self.items = items
-        self.idx = 0
-        target = self.store.get_pos(folder)
+        self.folder, self.items, self.idx = folder, items, 0
+        target = select or self.store.get_pos(folder)
         for i, it in enumerate(items):
             if it["name"] == target:
                 self.idx = i
@@ -148,21 +190,79 @@ class ViewerApp(App):
         self.build_strip()
         self.show_current()
 
-    # ---------- лента ----------
+    # ---------------- галерея ----------------
+    def open_gallery(self, *a):
+        if platform != "android":
+            self.message("Доступно только на Android")
+            return
+        from android import activity
+        intent = autoclass("android.content.Intent")
+        media = autoclass("android.provider.MediaStore$Images$Media")
+        it = intent(intent.ACTION_PICK)
+        it.setDataAndType(media.EXTERNAL_CONTENT_URI, "image/*")
+        activity.bind(on_activity_result=self._gallery_result)
+        autoclass("org.kivy.android.PythonActivity").mActivity.startActivityForResult(it, GALLERY_REQ)
+
+    def _gallery_result(self, request, result, data):
+        try:
+            from android import activity
+            activity.unbind(on_activity_result=self._gallery_result)
+        except Exception:
+            pass
+        if request != GALLERY_REQ or result != -1 or data is None:
+            return
+        uri = data.getData()
+        path = self._uri_to_path(uri) or self._copy_uri(uri)
+        if path:
+            self.load_folder(os.path.dirname(path), select=os.path.basename(path))
+        else:
+            self.message("Не удалось открыть выбранное изображение")
+
+    def _uri_to_path(self, uri):
+        try:
+            ctx = autoclass("org.kivy.android.PythonActivity").mActivity
+            cur = ctx.getContentResolver().query(uri, None, None, None, None)
+            if cur is None:
+                return None
+            idx = cur.getColumnIndex("_data")
+            val = cur.getString(idx) if idx >= 0 and cur.moveToFirst() else None
+            cur.close()
+            return val
+        except Exception:
+            return None
+
+    def _copy_uri(self, uri):
+        import time as _t
+        try:
+            ctx = autoclass("org.kivy.android.PythonActivity").mActivity
+            ins = ctx.getContentResolver().openInputStream(uri)
+            d = os.path.join(self.user_data_dir, "gallery")
+            os.makedirs(d, exist_ok=True)
+            out = os.path.join(d, "picked_{}.jpg".format(int(_t.time())))
+            with open(out, "wb") as f:
+                while True:
+                    chunk = ins.read(1 << 16)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+            ins.close()
+            return out
+        except Exception:
+            return None
+
+    # ---------------- лента миниатюр ----------------
     def build_strip(self):
         v = self.view
         v.strip.clear_widgets()
-        self.thumb_buttons = {}
-        self.thumb_queue = []
+        self.thumb_buttons, self.thumb_queue = {}, []
         if not self.prefs_strip() or len(self.items) > STRIP_MAX:
             v.strip_scroll.height = 0
             v.strip_scroll.opacity = 0
             return
         v.strip_scroll.height = dp(96)
         v.strip_scroll.opacity = 1
-        tdir = os.path.join(self.user_data_dir, "thumbs")
-        os.makedirs(tdir, exist_ok=True)
-        self.tdir = tdir
+        self.tdir = os.path.join(self.user_data_dir, "thumbs")
+        os.makedirs(self.tdir, exist_ok=True)
         for i, it in enumerate(self.items):
             b = Button(text=str(i + 1), size_hint=(None, 1), width=dp(88),
                        background_normal="", background_down="",
@@ -185,15 +285,18 @@ class ViewerApp(App):
             b = self.thumb_buttons.get(near)
             if b is None:
                 continue
-            fn = os.path.join(self.tdir, "{}_{}.png".format(abs(hash((it["path"], it["page"]))), near))
+            fn = os.path.join(self.tdir, "t{}_{}.png".format(
+                abs(hash((it["path"], it["page"]))), near))
             if os.path.exists(fn):
                 b.background_normal = fn
                 b.background_down = fn
                 b.text = ""
                 continue
             try:
-                if it["type"] == "img":
-                    data, _ext = thumb_bytes(it["path"])
+                if it["type"] == "cbz":
+                    data, _e = cbz_bytes(it["path"], it["page"], THUMB_W)
+                elif it["type"] == "img":
+                    data, _e = thumb_bytes(it["path"])
                 else:
                     data = self.pdf.page_bytes(it["path"], it["page"], THUMB_W)
                 with open(fn, "wb") as f:
@@ -212,14 +315,29 @@ class ViewerApp(App):
             frac = max(0.0, min(1.0, (b.x - self.view.strip.x) / max(1, self.view.strip.width)))
             self.view.strip_scroll.scroll_x = frac
 
-    # ---------- показ ----------
-    def current_bytes(self, item):
-        if item["type"] == "img":
-            return image_bytes(item["path"], FULL_MAX_W, self.rotation)
-        data = self.pdf.page_bytes(item["path"], item["page"], FULL_MAX_W)
+    # ---------------- рендер ----------------
+    def _maxw(self):
+        return HQ_MAX_W if getattr(self, "hq_on", False) else FULL_MAX_W
+
+    def _page(self, it):
+        mw = self._maxw()
+        if it["type"] == "cbz":
+            return cbz_bytes(it["path"], it["page"], mw, self.rotation)
+        if it["type"] == "img":
+            return image_bytes(it["path"], mw, self.rotation, it.get("page", 0))
+        data, ext = self.pdf.page_bytes(it["path"], it["page"], mw), "png"
         if self.rotation:
-            data, _ = rotate_bytes(data, "png", self.rotation)
-        return data, "png"
+            data, ext = rotate_bytes(data, "png", self.rotation)
+        return data, ext
+
+    def current_bytes(self, item):
+        data, ext = self._page(item)
+        if getattr(self, "spread_on", False) and spread_bytes and item["type"] in ("pdf", "cbz"):
+            nxt = self.idx + 1
+            if nxt < len(self.items) and self.items[nxt]["path"] == item["path"]:
+                d2, e2 = self._page(self.items[nxt])
+                data, ext = spread_bytes(data, d2, ext)
+        return self.enh.transform(data, ext)
 
     def show_current(self):
         v = self.view
@@ -228,7 +346,9 @@ class ViewerApp(App):
         self.scale = 1.0
         self.set_scroll(False)
         item = self.items[self.idx]
-        key = (item["path"], item["page"], self.rotation)
+        key = (item["path"], item["page"], self.rotation,
+               getattr(self, "spread_on", False), getattr(self, "invert_on", False),
+               getattr(self, "autocrop_on", False), getattr(self, "hq_on", False))
         tex = self.cache.get(key)
         if tex is None:
             try:
@@ -279,7 +399,12 @@ class ViewerApp(App):
         self.rotation = (self.rotation + 90) % 360
         self.show_current()
 
-    # ---------- навигация ----------
+    def toggle_hq(self):
+        self.hq_on = not getattr(self, "hq_on", False)
+        self.cache.clear()
+        self.show_current()
+
+    # ---------------- навигация ----------------
     def goto_index(self, i):
         if 0 <= i < len(self.items):
             self.idx = i
@@ -288,11 +413,18 @@ class ViewerApp(App):
     def next_item(self, *a):
         if self.items and self.idx < len(self.items) - 1:
             self.idx += 1
+            if getattr(self, "spread_on", False):
+                it = self.items[self.idx]
+                if it["type"] in ("pdf", "cbz") and it["page"] % 2 == 1 \
+                        and self.idx < len(self.items) - 1:
+                    self.idx += 1
+            vibrate(10)
             self.show_current()
 
     def prev_item(self, *a):
         if self.items and self.idx > 0:
             self.idx -= 1
+            vibrate(10)
             self.show_current()
 
     def _on_key(self, window, key, scancode, codepoint, modifiers):
@@ -302,14 +434,13 @@ class ViewerApp(App):
         if key == 276:
             self.prev_item()
             return True
-        if key == 27:
-            if self.sm.current == "view":
-                self.stop_slideshow()
-                self.sm.current = "start"
-                return True
+        if key == 27 and self.sm.current == "view":
+            self.stop_slideshow()
+            self.sm.current = "start"
+            return True
         return False
 
-    # ---------- слайдшоу ----------
+    # ---------------- слайдшоу ----------------
     def start_slideshow(self):
         self.stop_slideshow()
         keep_screen(True)
@@ -323,18 +454,31 @@ class ViewerApp(App):
             self.slide_event = None
             keep_screen(False)
 
-    # ---------- диалоги ----------
+    # ---------------- диалоги ----------------
     def message(self, text):
         box = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(10))
         box.add_widget(Label(text=text, color=TEXT))
         ok = styled(Button(text="OK", size_hint_y=None, height=dp(44)))
         box.add_widget(ok)
-        p = Popup(title="Universal Viewer", content=box, size_hint=(0.88, 0.4),
+        p = Popup(title="Universal Viewer", content=box, size_hint=(0.9, 0.45),
                   separator_color=CYAN, background_color=SURFACE)
         ok.bind(on_release=p.dismiss)
         p.open()
 
-    def info_dialog(self):
+    def enhance_dialog(self):
+        self.enh.dialog()
+
+    def help_dialog(self, *a):
+        self.message("Свайп — листание\n"
+                     "Двойной тап — зум 2.5x\n"
+                     "Щипок — плавный зум\n"
+                     "Тап — скрыть панели\n"
+                     "Свайп вверх/вниз у ЛЕВОГО края — яркость\n"
+                     "⚡ — разворот, ночь, поля, HQ, закладки\n"
+                     "⚙ — сортировка, слайдшоу, лента\n"
+                     "🖼 — открыть из Галереи")
+
+    def info_dialog(self, *a):
         if not self.items:
             return
         it = self.items[self.idx]
@@ -345,6 +489,9 @@ class ViewerApp(App):
         tex = self.view.image.texture
         dims = "{}×{}".format(tex.width, tex.height) if tex else "?"
         text = "{}\n{}\n{}\nПоворот: {}°".format(it["name"], size, dims, self.rotation)
+        ex = exif_summary(it["path"])
+        if ex:
+            text += "\n\n" + ex
         box = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
         box.add_widget(Label(text=text, color=TEXT, halign="center"))
         row = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(6))
@@ -353,24 +500,24 @@ class ViewerApp(App):
         b_close = styled(Button(text="Закрыть"), color=SURFACE)
         row.add_widget(b_rot); row.add_widget(b_copy); row.add_widget(b_close)
         box.add_widget(row)
-        p = Popup(title="Файл", content=box, size_hint=(0.9, 0.5),
+        p = Popup(title="Файл", content=box, size_hint=(0.92, 0.6),
                   separator_color=CYAN, background_color=SURFACE)
-        b_rot.bind(on_release=lambda *a: (p.dismiss(), self.rotate()))
-        b_copy.bind(on_release=lambda *a: (copy_text(it["path"]), p.dismiss()))
+        b_rot.bind(on_release=lambda *x: (p.dismiss(), self.rotate()))
+        b_copy.bind(on_release=lambda *x: (copy_text(it["path"]), p.dismiss()))
         b_close.bind(on_release=p.dismiss)
         p.open()
 
-    def search_dialog(self):
+    def search_dialog(self, *a):
         if not self.items:
             return
         box = BoxLayout(orientation="vertical", padding=dp(8), spacing=dp(8))
-        inp = TextInput(hint_text="Имя файла…", multiline=False, size_hint_y=None, height=dp(44))
+        inp = TextInput(hint_text="Имя файла…", multiline=False,
+                        size_hint_y=None, height=dp(44))
         sv = ScrollView()
         lst = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(4))
         lst.bind(minimum_height=lst.setter("height"))
         sv.add_widget(lst)
-        box.add_widget(inp)
-        box.add_widget(sv)
+        box.add_widget(inp); box.add_widget(sv)
         p = Popup(title="Поиск", content=box, size_hint=(0.94, 0.8),
                   separator_color=CYAN, background_color=SURFACE)
 
@@ -379,10 +526,9 @@ class ViewerApp(App):
             q = inp.text.strip().lower()
             if not q:
                 return
-            hits = [i for i, it in enumerate(self.items) if q in it["name"].lower()][:100]
-            for i in hits:
+            for i in [i for i, it in enumerate(self.items) if q in it["name"].lower()][:100]:
                 b = styled(Button(text=self.items[i]["name"], size_hint_y=None,
-                                  height=dp(42), halign="left"), color=SURFACE, size=12)
+                                  height=dp(42)), color=SURFACE, size=12)
                 b.bind(on_release=lambda _b, g=i: (p.dismiss(), self.goto_index(g)))
                 lst.add_widget(b)
 
@@ -390,38 +536,39 @@ class ViewerApp(App):
         p.open()
         Clock.schedule_once(lambda dt: setattr(inp, "focus", True), 0.2)
 
-    def settings_dialog(self):
+    def settings_dialog(self, *a):
         box = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(10))
-        row1 = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
-        row1.add_widget(Label(text="Сортировка", color=TEXT))
-        sp_sort = Spinner(text=self.prefs_sort(), values=SORTS,
-                          background_normal="", background_color=SURFACE, color=TEXT)
-        row1.add_widget(sp_sort)
-        row2 = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
-        row2.add_widget(Label(text="Слайдшоу, с", color=TEXT))
+        r1 = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+        r1.add_widget(Label(text="Сортировка", color=TEXT))
+        sp_sort = Spinner(text=self.prefs_sort(), values=SORTS, background_normal="",
+                          background_color=SURFACE, color=TEXT)
+        r1.add_widget(sp_sort)
+        r2 = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+        r2.add_widget(Label(text="Слайдшоу, с", color=TEXT))
         sp_int = Spinner(text=str(self.prefs_interval()), values=["2", "3", "5", "10", "20"],
                          background_normal="", background_color=SURFACE, color=TEXT)
-        row2.add_widget(sp_int)
-        row3 = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(6))
-        b_strip = styled(Button(text="Лента: " + ("вкл" if self.prefs_strip() else "выкл")), color=SURFACE)
+        r2.add_widget(sp_int)
+        r3 = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(6))
+        b_strip = styled(Button(text="Лента: " + ("вкл" if self.prefs_strip() else "выкл")),
+                           color=SURFACE)
         b_slide = styled(Button(text="Слайдшоу"), color=ACCENT)
         b_imm = styled(Button(text="Иммерсив"), color=SURFACE)
-        row3.add_widget(b_strip); row3.add_widget(b_slide); row3.add_widget(b_imm)
+        r3.add_widget(b_strip); r3.add_widget(b_slide); r3.add_widget(b_imm)
         close = styled(Button(text="Закрыть", size_hint_y=None, height=dp(44)), color=SURFACE)
-        box.add_widget(row1); box.add_widget(row2); box.add_widget(row3)
-        box.add_widget(Label(text="Тап по картинке скрывает панели", color=MUTED, font_size=dp(12)))
+        box.add_widget(r1); box.add_widget(r2); box.add_widget(r3)
+        box.add_widget(Label(text="Яркость — свайп у левого края", color=MUTED, font_size=dp(12)))
         box.add_widget(close)
-        p = Popup(title="Настройки", content=box, size_hint=(0.92, 0.62),
+        p = Popup(title="Настройки", content=box, size_hint=(0.92, 0.66),
                   separator_color=CYAN, background_color=SURFACE)
 
-        def apply_sort(spinner, text):
-            self.store.set("sort", text)
+        def apply_sort(_s, t):
+            self.store.set("sort", t)
             if self.folder:
                 p.dismiss()
                 self.load_folder(self.folder)
 
         sp_sort.bind(text=apply_sort)
-        sp_int.bind(text=lambda s, t: self.store.set("interval", int(t)))
+        sp_int.bind(text=lambda _s, t: self.store.set("interval", int(t)))
 
         def toggle_strip(*_):
             val = not self.prefs_strip()
@@ -431,12 +578,12 @@ class ViewerApp(App):
             self.highlight_strip()
 
         b_strip.bind(on_release=toggle_strip)
-        b_slide.bind(on_release=lambda *a: (p.dismiss(), self.start_slideshow()))
-        b_imm.bind(on_release=lambda *a: (p.dismiss(), immersive(True), self.view.set_chrome(False)))
+        b_slide.bind(on_release=lambda *x: (p.dismiss(), self.start_slideshow()))
+        b_imm.bind(on_release=lambda *x: (p.dismiss(), immersive(True), self.view.set_chrome(False)))
         close.bind(on_release=p.dismiss)
         p.open()
 
-    # ---------- обновления ----------
+    # ---------------- обновления ----------------
     def check_updates_manual(self):
         self.check_updates(silent=False)
 
@@ -453,24 +600,21 @@ class ViewerApp(App):
     def _fetch_update(self, silent):
         tag, url, assets = "", "", []
         try:
-            data = self._get(API_URL)
-            tag = data.get("tag_name", "")
-            url = data.get("html_url", "")
-            assets = data.get("assets", [])
+            d = self._get(API_URL)
+            tag, url, assets = d.get("tag_name", ""), d.get("html_url", ""), d.get("assets", [])
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 if not silent:
-                    Clock.schedule_once(lambda dt: self.message("Ошибка проверки: HTTP {}".format(e.code)), 0)
+                    Clock.schedule_once(lambda dt: self.message("HTTP {}".format(e.code)), 0)
                 return
             try:
-                tags = self._get(TAGS_URL)
-                names = [t.get("name", "") for t in tags if t.get("name")]
+                names = [t.get("name", "") for t in self._get(TAGS_URL) if t.get("name")]
                 tag = max(names, key=vtuple) if names else ""
             except Exception:
                 tag = ""
         except Exception as e:
             if not silent:
-                Clock.schedule_once(lambda dt: self.message("Не удалось проверить:\n{}".format(e)), 0)
+                Clock.schedule_once(lambda dt: self.message(str(e)), 0)
             return
         if not tag:
             if not silent:
@@ -479,7 +623,7 @@ class ViewerApp(App):
         if vtuple(tag) <= vtuple(config.APP_VERSION):
             if not silent:
                 Clock.schedule_once(lambda dt: self.message(
-                    "У вас последняя версия ({}).".format(config.APP_VERSION)), 0)
+                    "У вас последняя версия ({})".format(config.APP_VERSION)), 0)
             return
         link = url or RELEASES_URL
         for a in assets:
@@ -500,5 +644,39 @@ class ViewerApp(App):
         p = Popup(title="Обновление", content=box, size_hint=(0.88, 0.42),
                   separator_color=CYAN, background_color=SURFACE)
         later.bind(on_release=p.dismiss)
-        get.bind(on_release=lambda *a: (p.dismiss(), open_url(url)))
+        get.bind(on_release=lambda *x: (p.dismiss(), open_url(url)))
         p.open()
+
+    # ---------------- отказоустойчивость ----------------
+    def _write_crash(self, text):
+        try:
+            with open(os.path.join(self.user_data_dir, "crash.log"), "a", encoding="utf-8") as f:
+                f.write(text + "\n")
+        except Exception:
+            pass
+
+    def _show_crash(self, e):
+        import traceback
+        text = "".join(traceback.format_exception(type(e), e, e.__traceback__))
+        self._write_crash(text)
+        self.message(text[-800:])
+
+    def _crash_screen(self, e):
+        import traceback
+        text = "".join(traceback.format_exception(type(e), e, e.__traceback__))
+        self._write_crash(text)
+        sc = Screen(name="crash")
+        box = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
+        sv = ScrollView()
+        lab = Label(text=text, color=TEXT, font_size=dp(11), size_hint_y=None,
+                    height=dp(1200), halign="left", valign="top")
+        lab.bind(texture_size=lambda inst, val: setattr(inst, "height", max(dp(400), val[1] + dp(40))))
+        sv.add_widget(lab)
+        box.add_widget(sv)
+        b = styled(Button(text="Разрешить доступ к файлам", size_hint_y=None, height=dp(48)))
+        b.bind(on_release=self.request_files)
+        box.add_widget(b)
+        sc.add_widget(box)
+        sm = ScreenManager()
+        sm.add_widget(sc)
+        return sm

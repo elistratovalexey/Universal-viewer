@@ -9,7 +9,7 @@ version.filename = %(source.dir)s/main.py
 requirements = python3,kivy==2.3.0,pillow,pyjnius,android
 orientation = portrait
 fullscreen = 0
-android.permissions = INTERNET,READ_EXTERNAL_STORAGE,MANAGE_EXTERNAL_STORAGE
+android.permissions = INTERNET,READ_EXTERNAL_STORAGE,MANAGE_EXTERNAL_STORAGE,VIBRATE
 android.api = 34
 android.minapi = 24
 android.ndk = 25b

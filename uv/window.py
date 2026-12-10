@@ -20,9 +20,10 @@ from uv.mixins.enhance import EnhanceMixin
 from uv.mixins.inspect import InspectMixin
 from uv.mixins.organize import OrganizeMixin
 from uv.mixins.quality import QualityMixin
+from uv.mixins.studio import StudioMixin
 
 
-class UniversalViewer(QMainWindow, EnhanceMixin, InspectMixin, OrganizeMixin,
+class UniversalViewer(QMainWindow, StudioMixin, EnhanceMixin, InspectMixin, OrganizeMixin,
                       QualityMixin, LibraryMixin, ViewMixin, NavigationMixin,
                       StripMixin, UpdatesMixin):
     def __init__(self, start_path=None):
@@ -337,6 +338,12 @@ class UniversalViewer(QMainWindow, EnhanceMixin, InspectMixin, OrganizeMixin,
         madd("ℹ EXIF / метаданные", self.exif_dialog, "E")
         madd("📊 Гистограмма", self.histogram_dialog)
         madd("▦ Сетка третей", self.toggle_grid)
+        madd("🗺 Мини-карта", self.toggle_minimap)
+        tm.addSeparator()
+        madd("🅰🅱 Закрепить кадр A", self.ab_pin, "Ctrl+Tab")
+        madd("🅰🅱 Переключить A/B", self.ab_toggle, "Tab")
+        madd("🌗 Светлая / тёмная тема", self.toggle_theme)
+        madd("🌊 Плавные переходы", self.toggle_fade)
         tm.addSeparator()
         madd("★ Фильтр по рейтингу", self.rating_filter_dialog)
         madd("📥 Выбрать папку-приёмник", self.choose_target)
@@ -349,6 +356,8 @@ class UniversalViewer(QMainWindow, EnhanceMixin, InspectMixin, OrganizeMixin,
         madd("🗂 Контактный лист", self.contact_sheet)
         madd("👯 Поиск дубликатов", self.duplicates_dialog)
         tm.addSeparator()
+        madd("📕 Собрать PDF из изображений", self.build_pdf)
+        madd("🔄 Пакетная конвертация", self.batch_convert)
         madd("📄 Копировать текст PDF", self.copy_page_text)
         madd("🔎 Поиск по всем PDF", self.search_all_pdfs)
         madd("🔀 Случайный порядок", self.toggle_shuffle)
@@ -370,6 +379,8 @@ class UniversalViewer(QMainWindow, EnhanceMixin, InspectMixin, OrganizeMixin,
         self.panel.setVisible(show_panel)
         self.panel_action.setChecked(show_panel)
         self._bg_changed(self.bg_box.currentText())
+        if self.settings.value("light", "0") == "1":
+            self.toggle_theme(True)
 
     def eventFilter(self, obj, event):
         if obj is self.scroll.viewport():
@@ -441,6 +452,10 @@ class UniversalViewer(QMainWindow, EnhanceMixin, InspectMixin, OrganizeMixin,
         elif ctrl and k in (Qt.Key.Key_0, Qt.Key.Key_1, Qt.Key.Key_2,
                             Qt.Key.Key_3, Qt.Key.Key_4, Qt.Key.Key_5):
             self.set_rating(k - Qt.Key.Key_0)
+        elif k == Qt.Key.Key_Tab and ctrl:
+            self.ab_pin()
+        elif k == Qt.Key.Key_Tab:
+            self.ab_toggle()
         elif k == Qt.Key.Key_Delete:
             self.trash_current()
         elif k == Qt.Key.Key_V and ctrl:
