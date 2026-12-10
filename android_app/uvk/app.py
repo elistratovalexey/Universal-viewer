@@ -66,6 +66,9 @@ class ViewerApp(App):
         self.slide_event = None
         self.thumb_queue, self.thumb_buttons = [], {}
         self.brightness = 0.6
+        self._upd_busy = False
+        self._upd_ready = False
+        self._upd_result = None
         self.enh = Enhance(self)
         self.sm = ScreenManager(transition=FadeTransition(duration=0.15))
         self.start = StartScreen(self, name="start")
@@ -85,6 +88,7 @@ class ViewerApp(App):
         self.start.refresh()
         self.sm.current = "start"
         Clock.schedule_interval(self._thumb_tick, 0.05)
+        Clock.schedule_interval(self._poll_updates, 0.25)
         Clock.schedule_once(lambda dt: self.check_updates(silent=True), 2.5)
 
     def on_resume(self):
@@ -461,6 +465,7 @@ class ViewerApp(App):
 
     # ---------------- диалоги ----------------
     def message(self, text):
+      try:
         box = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(10))
         box.add_widget(Label(text=text, color=TEXT))
         ok = styled(Button(text="OK", size_hint_y=None, height=dp(44)))
@@ -469,6 +474,8 @@ class ViewerApp(App):
                   separator_color=CYAN, background_color=SURFACE)
         ok.bind(on_release=p.dismiss)
         p.open()
+      except Exception:
+        pass
 
     def enhance_dialog(self):
         self.enh.dialog()
@@ -593,63 +600,103 @@ class ViewerApp(App):
         self.check_updates(silent=False)
 
     def check_updates(self, silent=True):
-        threading.Thread(target=self._fetch_update, args=(silent,), daemon=True).start()
+        if getattr(self, "_upd_busy", False):
+            return
+        self._upd_busy = True
+        self._upd_ready = False
+        self._upd_result = None
+        if not silent:
+            try:
+                self.view.title.text = "Проверка обновлений…"
+            except Exception:
+                pass
+        threading.Thread(target=self._update_worker, args=(silent,), daemon=True).start()
 
     def _get(self, url):
         req = urllib.request.Request(url, headers={
             "User-Agent": "UniversalViewer/{}".format(config.APP_VERSION),
             "Accept": "application/vnd.github+json"})
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with urllib.request.urlopen(req, timeout=12) as r:
             return json.load(r)
 
-    def _fetch_update(self, silent):
-        tag, url, assets = "", "", []
+    def _update_worker(self, silent):
+        res = {"silent": bool(silent), "tag": "", "url": "", "assets": [], "error": ""}
         try:
             d = self._get(API_URL)
-            tag, url, assets = d.get("tag_name", ""), d.get("html_url", ""), d.get("assets", [])
-        except urllib.error.HTTPError as e:
-            if e.code != 404:
+            res["tag"] = d.get("tag_name") or ""
+            res["url"] = d.get("html_url") or ""
+            res["assets"] = d.get("assets") or []
+        except urllib.error.HTTPError as exc:
+            code = getattr(exc, "code", 0)
+            if code == 404:
+                try:
+                    tags = self._get(TAGS_URL)
+                    names = [t.get("name", "") for t in tags if t.get("name")]
+                    res["tag"] = max(names, key=vtuple) if names else ""
+                    res["url"] = RELEASES_URL
+                except Exception as exc2:
+                    res["error"] = str(exc2)
+            else:
+                res["error"] = "HTTP {}".format(code)
+        except Exception as exc:
+            res["error"] = str(exc)
+        finally:
+            self._upd_result = res
+            self._upd_ready = True
+
+    def _poll_updates(self, dt):
+        if not getattr(self, "_upd_ready", False):
+            return
+        self._upd_ready = False
+        self._upd_busy = False
+        res = self._upd_result or {}
+        self._upd_result = None
+        silent = res.get("silent", True)
+        try:
+            if res.get("error"):
                 if not silent:
-                    Clock.schedule_once(lambda dt: self.message("HTTP {}".format(e.code)), 0)
+                    self.message("Не удалось проверить обновления:\n{}".format(res["error"]))
                 return
-            try:
-                names = [t.get("name", "") for t in self._get(TAGS_URL) if t.get("name")]
-                tag = max(names, key=vtuple) if names else ""
-            except Exception:
-                tag = ""
+            tag = res.get("tag") or ""
+            if not tag:
+                if not silent:
+                    self.message("Релизов ещё нет — проверка заработает после первого релиза.")
+                return
+            if vtuple(tag) <= vtuple(config.APP_VERSION):
+                if not silent:
+                    self.message("У вас последняя версия ({})".format(config.APP_VERSION))
+                return
+            link = res.get("url") or RELEASES_URL
+            for a in res.get("assets") or []:
+                if (a.get("name") or "").lower().endswith(".apk"):
+                    link = a.get("browser_download_url") or link
+                    break
+            self._update_popup(tag, link)
         except Exception as e:
-            if not silent:
-                Clock.schedule_once(lambda dt: self.message(str(e)), 0)
-            return
-        if not tag:
-            if not silent:
-                Clock.schedule_once(lambda dt: self.message("Релизов ещё нет."), 0)
-            return
-        if vtuple(tag) <= vtuple(config.APP_VERSION):
-            if not silent:
-                Clock.schedule_once(lambda dt: self.message(
-                    "У вас последняя версия ({})".format(config.APP_VERSION)), 0)
-            return
-        link = url or RELEASES_URL
-        for a in assets:
-            if a.get("name", "").lower().endswith(".apk"):
-                link = a.get("browser_download_url")
-                break
-        Clock.schedule_once(lambda dt: self._update_popup(tag, link), 0)
+            self._show_crash(e)
 
     def _update_popup(self, tag, url):
         box = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(10))
         box.add_widget(Label(text="Доступна версия {}\n(у вас {})".format(
-            tag.lstrip("v"), config.APP_VERSION), color=TEXT))
+            str(tag).lstrip("v"), config.APP_VERSION), color=TEXT))
         row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
         later = styled(Button(text="Позже"), color=SURFACE)
         get = styled(Button(text="Скачать"))
-        row.add_widget(later); row.add_widget(get)
+        row.add_widget(later)
+        row.add_widget(get)
         box.add_widget(row)
         p = Popup(title="Обновление", content=box, size_hint=(0.88, 0.42),
                   separator_color=CYAN, background_color=SURFACE)
         later.bind(on_release=p.dismiss)
-        get.bind(on_release=lambda *x: (p.dismiss(), open_url(url)))
+
+        def do_get(*_a):
+            p.dismiss()
+            try:
+                open_url(url)
+            except Exception as e:
+                self.message("Не удалось открыть ссылку:\n{}".format(e))
+
+        get.bind(on_release=do_get)
         p.open()
 
     # ---------------- отказоустойчивость ----------------
