@@ -30,7 +30,7 @@ from uvk import config
 from uvk.config import (BG, SURFACE, ACCENT, CYAN, TEXT, MUTED, ZOOM_MAX, FULL_MAX_W,
                         HQ_MAX_W, THUMB_W, STRIP_MAX, SORTS, API_URL, TAGS_URL,
                         RELEASES_URL, GALLERY_REQ)
-from uvk.helpers import (styled, human, vtuple, keep_screen, immersive, copy_text,
+from uvk.helpers import (styled, human, vtuple, keep_screen, immersive, copy_text, set_fit,
                          open_url, has_all_files, request_all_files,
                          check_legacy_permission, set_brightness, vibrate)
 from uvk.media import (scan, image_bytes, thumb_bytes, rotate_bytes, TextureCache,
@@ -372,10 +372,10 @@ class ViewerApp(App):
     def sync_image_size(self):
         v = self.view
         if self.scale <= 1.01 or v.image.texture is None:
-            v.image.fit_mode = "contain"
+            set_fit(v.image, "contain")
             v.image.size = v.scroll.size
             return
-        v.image.fit_mode = "fill"
+        set_fit(v.image, "fill")
         tw, th = v.image.texture_size
         if tw > 0:
             w = v.scroll.width * self.scale
@@ -665,17 +665,27 @@ class ViewerApp(App):
         import traceback
         text = "".join(traceback.format_exception(type(e), e, e.__traceback__))
         self._write_crash(text)
+        self._crash_text = text
         sc = Screen(name="crash")
-        box = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
-        sv = ScrollView()
-        lab = Label(text=text, color=TEXT, font_size=dp(11), size_hint_y=None,
-                    height=dp(1200), halign="left", valign="top")
-        lab.bind(texture_size=lambda inst, val: setattr(inst, "height", max(dp(400), val[1] + dp(40))))
+        box = BoxLayout(orientation="vertical", padding=dp(10), spacing=dp(8))
+        box.add_widget(Label(text="Ошибка запуска — текст можно скопировать",
+                             color=CYAN, size_hint_y=None, height=dp(30), font_size=dp(14)))
+        sv = ScrollView(size_hint=(1, 1))
+        lab = Label(text=text, color=TEXT, font_size=dp(11),
+                    halign="left", valign="top", size_hint_y=None, markup=False)
+        lab.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
+        lab.bind(texture_size=lambda inst, val: setattr(inst, "height", max(dp(200), val[1] + dp(24))))
         sv.add_widget(lab)
         box.add_widget(sv)
-        b = styled(Button(text="Разрешить доступ к файлам", size_hint_y=None, height=dp(48)))
-        b.bind(on_release=self.request_files)
-        box.add_widget(b)
+        row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(6))
+        b_copy = styled(Button(text="Копировать текст"))
+        b_copy.bind(on_release=lambda *a: (copy_text(self._crash_text),
+                                          self.message("Скопировано в буфер обмена")))
+        b_perm = styled(Button(text="Доступ к файлам"), color=SURFACE)
+        b_perm.bind(on_release=self.request_files)
+        row.add_widget(b_copy)
+        row.add_widget(b_perm)
+        box.add_widget(row)
         sc.add_widget(box)
         sm = ScreenManager()
         sm.add_widget(sc)

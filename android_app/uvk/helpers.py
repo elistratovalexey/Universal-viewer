@@ -160,3 +160,26 @@ def vibrate(ms=12):
             vib.vibrate(int(ms))
     except Exception:
         pass
+
+
+def set_fit(img, mode):
+    """fit_mode есть не во всех версиях Kivy — безопасная установка режима."""
+    try:
+        if hasattr(type(img), "fit_mode"):
+            img.fit_mode = mode
+            return
+    except Exception:
+        pass
+    img.allow_stretch = True
+    img.keep_ratio = (mode != "fill")
+
+
+def safe_add(container, widget):
+    """ScrollView принимает ровно одного ребёнка — гарантируем это."""
+    try:
+        from kivy.uix.scrollview import ScrollView
+        if isinstance(container, ScrollView):
+            container.clear_widgets()
+    except Exception:
+        pass
+    container.add_widget(widget)
